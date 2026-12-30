@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.download
 
+import com.skystormer.skysmapexposer.Worlds
 import com.skystormer.skysmapexposer.said
 import com.skystormer.skysmapexposer.backups.BackUpChoice
 import com.skystormer.skysmapexposer.backups.BackupCommands
@@ -114,6 +115,9 @@ open class RegionJob<T>(
 
     /** "Download from BlueMap", "Adding X's map", "Clearing …". */
     val title: String get() = kind.title
+
+    /** Whether it takes another job back, which says itself how that ended. */
+    val undoes: Boolean get() = kind.undo != null
 
     /** Where you were when it started, which the regions are ordered around. */
     val centreX: Int
@@ -853,7 +857,7 @@ open class RegionJob<T>(
          * Why nothing more may be written into the map now: a job under way, a restore or a
          * whole-map copy; null when nothing holds it. The same check on every map.
          */
-        fun busy(): String? = Backups.busyReason() ?: running?.let { Ui.text("skysmapexposer.download.something_already_being_written") }
+        fun busy(): String? = Backups.busyReason() ?: (if (Worlds.waiting) Ui.text("skysmapexposer.common.which_world") else null) ?: running?.let { Ui.text("skysmapexposer.download.something_already_being_written") }
 
         /** What holds the map and how it goes, for the settings' Download button; null when nothing does. */
         fun busyStatus(): String? = Backups.busyReason() ?: running?.status()

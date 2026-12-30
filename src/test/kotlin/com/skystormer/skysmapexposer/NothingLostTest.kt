@@ -11,7 +11,7 @@ import com.skystormer.skysmapexposer.sharing.ShareFormat
 import com.skystormer.skysmapexposer.sharing.SharedTerrain
 import com.skystormer.skysmapexposer.terrain.DhGround
 import com.skystormer.skysmapexposer.terrain.FlatRecord
-import com.skystormer.skysmapexposer.terrain.VoxySyncIndex
+import com.skystormer.skysmapexposer.terrain.SyncIndex
 import net.minecraft.SharedConstants
 import net.minecraft.core.MappedRegistry
 import net.minecraft.core.RegistryAccess
@@ -136,7 +136,7 @@ class NothingLostTest {
     fun `what a closed session would not take is still to be saved`(@TempDir folder: Path) {
         var open = false
         val io = Executor { if (open) it.run() else throw RejectedExecutionException() }
-        val index = VoxySyncIndex(folder, io).apply { put(world, 1, 2, 0x123456, 10, hires3d = true) }
+        val index = SyncIndex(folder, io).apply { put(world, 1, 2, 0x123456, 10, hires3d = true) }
         val flat = FlatRecord(folder, io).apply { start(world, 0, 0, intArrayOf(1, 2, 3, 4), 10L) { false } }
         val ground = DhGround(folder, io).apply { gave(world, 5, 6, 7, 0, 1_000L) }
         fun save() {
@@ -147,7 +147,7 @@ class NothingLostTest {
         save()
         open = true
         save()
-        assertEquals(1, VoxySyncIndex(folder, direct).count(world))
+        assertEquals(1, SyncIndex(folder, direct).count(world))
         assertTrue(FlatRecord(folder, direct).has(world, 0, 0, 64))
         assertTrue(DhGround(folder, direct).isOurs(world, 5, 6, 7, 1_000L))
     }
@@ -163,7 +163,7 @@ class NothingLostTest {
         records.voxySyncIndex.put(world, 3, 4, 0x123456, 10, hires3d = false)
         records.save()
         records.close()
-        assertEquals(1, VoxySyncIndex(folder, direct).count(world))
+        assertEquals(1, SyncIndex(folder, direct).count(world))
 
         // Noted once closed, as by a download still being written.
         records.downloadedGround.record(world, 8, 9, 50)

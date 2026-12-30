@@ -75,7 +75,7 @@ object SettingsCheck {
     }
 
     /** The settings of one server that a session is built from, to compare before and after. */
-    fun serverKey(server: Config.Server): String = sessionKey(server) + server.coverBefore.toSortedMap()
+    fun serverKey(server: Config.Server): String = sessionKey(server) + server.coverBefore.toSortedMap() + server.worlds.toSortedMap().mapValues { serverKey(it.value) }
 
     /**
      * The settings of one server that a session is built on: all of [serverKey] but its season

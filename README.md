@@ -136,6 +136,12 @@ The settings are on seven tabs, with a search box at the top. Each tab says in a
 an explanation; **Reset** beside it puts it back as the mod comes.
 
 **Servers**: every server you have set up, each in a group that folds away, and an **Add a server** group.
+A server with several worlds behind one address has a group for each other world, once you are in it. No BlueMap
+is used there until you set its maps: a line in chat says so when you come to it. The worlds are told apart as your
+map mod does it. Xaero's keeps one map for the whole server until you change **Map Selection** on its world map;
+JourneyMap needs its setting for the world's seed, which does nothing on Minecraft 26.4, or a server that sends it an id.
+Where Bobby, Voxy or Distant Horizons keeps the land of several worlds in one place, as on Minecraft 26.4, nothing is
+filled into it outside the main world.
 
 | Setting | What it does |
 |:--|:--|
@@ -197,7 +203,7 @@ an explanation; **Reset** beside it puts it back as the mod comes.
 | **Target LOD mods** | A tick each for Bobby, Voxy and Distant Horizons, in any mix. It goes for land from the server, live sync and the fill. Unticking one writes nothing new there and deletes nothing. |
 | **Currently Active Sources** | Where far terrain, your map, biomes and players come from at the moment, and why if it is not the server. |
 | **1. Server Terrain (Voxy Server Side)** | On servers with Voxy Server Side (LOD Server Support), saves the server's real land to the far terrain mods you ticked, and to your own map. On as the mod comes, and after updating. You don't need that mod yourself. **Request distance** sets how many chunks around you to ask for; all the way right is as far as the server sends, and a line below says how far that is. In the Nether it goes on the cave layer your map shows, and the chunks are kept in this mod's folder (256 MB at most) to draw the other layers from as you climb. To keep the land off your map, use **Use server data on my maps** on the Servers tab. |
-| **2. Automatic Live Sync (BlueMap)** | **Sync far-terrain mods** keeps the far terrain in all the mods you ticked up to date from BlueMap. In Voxy it adds new terrain too (3D nearby, horizon farther out). **Sync world map files** keeps Xaero's World Map or JourneyMap updated: it replaces ground that came from BlueMap (downloads made with 1.11.0 or later included) or is from before your **Cover map before** date, leaves ground you explored or got from a friend alone unless **Overwrite explored ground** is on, and copies each region before first changing it. In Bobby and Distant Horizons, live sync keeps the far terrain this mod filled in there up to date, changes made while you were offline included: only ground it filled itself is rebuilt (ground older versions filled into Bobby from its next change on; for Distant Horizons, ground filled since 1.13, and not on servers that run Distant Horizons themselves), never what you explored, and nothing new is filled. They need BlueMap's 3D tiles. **Sync radius** sets the range or **Whole map**. |
+| **2. Automatic Live Sync (BlueMap)** | **Sync far-terrain mods** keeps the far terrain in all the mods you ticked up to date from BlueMap. It adds new terrain too (3D nearby, horizon farther out), and of ground you explored only what BlueMap shows differently is changed: what is underground stays as you saw it. The same goes for Bobby, Voxy and Distant Horizons. **Sync world map files** keeps Xaero's World Map or JourneyMap updated: it replaces ground that came from BlueMap (downloads made with 1.11.0 or later included) or is from before your **Cover map before** date, leaves ground you explored or got from a friend alone unless **Overwrite explored ground** is on, and copies each region before first changing it. Distant Horizons is left alone on servers that run it themselves, and so is land it only keeps roughly. **Sync radius** sets the range or **Whole map**. |
 | **3. One-Time Fill (BlueMap)** | Fills Bobby's, Voxy's or Distant Horizons' far terrain with **Data source** (**Hybrid (3D near + flat far)**, **Surface**, or **3D models**) and **Fill radius**, up to **Whole map**; see [Far terrain from BlueMap](#far-terrain-from-bluemap). |
 
 **Storage**: the disk space and video memory the mod uses, and preparing the map. At the top is how much room your disk has left.
@@ -464,7 +470,7 @@ more than the limit, you are asked before it starts, as it can't be fully undone
 land from the server also copy land you or a friend explored before they change it. Once those copies
 reach the limit, they leave that land alone until you join again.
 
-Before land from the server first changes a chunk you visited in **Bobby**, that chunk is kept too,
+Before land from the server or BlueMap first changes a chunk you visited in **Bobby**, that chunk is kept too,
 in one folder for each dimension and day. `/mapexposer backups` lists it and `/mapexposer restore
 <name>` puts it back. **Voxy** and **Distant Horizons** have no backups.
 
@@ -490,7 +496,7 @@ says how far it has got and how many chunks each mod was given. **Stop filling**
 
 - **Only where they have nothing.** Each mod is asked whether it already has the chunk, and one it
   has is left alone. When you load a chunk for real, the real one replaces the filled one as usual.
-- **Keeps what is underground.** Where Voxy holds ground you explored and BlueMap has something newer,
+- **Keeps what is underground.** Where a mod holds ground you explored and BlueMap has something newer,
   only the blocks BlueMap shows differently are written. Caves, spawners, chests and everything else it
   cannot see stay as you saw them. From flat tiles, only columns that got higher or lower change.
 - **Voxy Server Side.** On a server that sends chunks for Voxy itself, with its mod (Voxy Server Side, or LOD Server
@@ -702,7 +708,7 @@ chat, the settings or the map's right-click menu. A test checks that this table 
 | `/mapexposer` | What is drawing and why not, which hooks applied, the server's BlueMap and texture memory |
 | `on` · `off` | Switches the mod on or off |
 | `reload` | Reads the settings file again |
-| `setup` · `setup off` | Opens the mod's settings or stops asking about BlueMap on this server. |
+| `setup` · `setup off` | Opens the mod's settings or stops asking about BlueMap on this server. `setup same` and `setup notworld` are what the buttons for another world of a server use. |
 | `players` | Opens the player list |
 | `ping <x> <z>` | Pings that spot for the players who trust you |
 | `trust <player>` · `untrust <player>` | Shows or stops showing that player's pings |

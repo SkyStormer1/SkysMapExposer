@@ -11,8 +11,8 @@ import com.skystormer.skysmapexposer.download.WorldMapSyncPolicy
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapLiveSync
 import com.skystormer.skysmapexposer.journeymap.JourneyMapFiles
 import com.skystormer.skysmapexposer.overlay.VisitLog
-import com.skystormer.skysmapexposer.terrain.VoxySyncIndex
-import com.skystormer.skysmapexposer.terrain.VoxySyncPolicy
+import com.skystormer.skysmapexposer.terrain.SyncIndex
+import com.skystormer.skysmapexposer.terrain.SyncPolicy
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -130,7 +130,7 @@ class WorldMapLiveSyncTest {
     @Test
     fun `unchanged synced chunks are left alone while changed and visited rules stay safe`() {
         val now = 10_000_000L
-        val syncedPacked = VoxySyncIndex.pack(0x123456, 0, hires3d = false)
+        val syncedPacked = SyncIndex.pack(0x123456, 0, hires3d = false)
         val liveReplace = WorldMapSyncPolicy.planChunk(
             isLoadedNow = false,
             syncedPacked = syncedPacked,
@@ -159,7 +159,7 @@ class WorldMapLiveSyncTest {
                 syncedPacked = 0,
                 isExternal = true,
                 isBlueMaps = false,
-                visitSeenMs = now - VoxySyncPolicy.SELF_VOXEL_GRACE_MS / 2,
+                visitSeenMs = now - SyncPolicy.SELF_VOXEL_GRACE_MS / 2,
                 coverBeforeMs = 0L,
                 preferBlueMap = true,
                 isLiveSse = true,
@@ -168,7 +168,7 @@ class WorldMapLiveSyncTest {
             ),
         )
         // Visited chunk outside grace window with a live update -> still yours.
-        val oldVisit = now - VoxySyncPolicy.SELF_VOXEL_GRACE_MS - 60_000L
+        val oldVisit = now - SyncPolicy.SELF_VOXEL_GRACE_MS - 60_000L
         val conditional = WorldMapSyncPolicy.planChunk(
             isLoadedNow = false,
             syncedPacked = 0,
@@ -205,7 +205,7 @@ class WorldMapLiveSyncTest {
     @Test
     fun `putting a copy back takes off only what was written since it was made`(@TempDir folder: Path) {
         val ground = VisitLog(folder, Runnable::run, "downloaded-ground")
-        val synced = VoxySyncIndex(folder, Runnable::run, prefix = "worldmap-sync")
+        val synced = SyncIndex(folder, Runnable::run, prefix = "worldmap-sync")
         ground.record(Config.OVERWORLD, -1, 5, minute = 100)
         ground.record(Config.OVERWORLD, -2, 5, minute = 200)
         ground.record(Config.OVERWORLD, 3, 5, minute = 200)

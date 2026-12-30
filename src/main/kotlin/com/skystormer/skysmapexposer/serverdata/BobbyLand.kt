@@ -2,6 +2,7 @@ package com.skystormer.skysmapexposer.serverdata
 
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.MapExposerClient
+import com.skystormer.skysmapexposer.ServerRecords
 import com.skystormer.skysmapexposer.terrain.BobbyTarget
 import com.skystormer.skysmapexposer.terrain.MemoryGuard
 import de.johni0702.minecraft.bobby.ChunkSerializer
@@ -27,7 +28,7 @@ import java.util.function.Supplier
  * chunk carries a note inside it that says where it came from ([SavedChunk]).
  */
 internal class BobbyLand(
-    private val level: ClientLevel, bobby: BobbyTarget, factory: PalettedContainerFactory, private val workers: Executor,
+    private val level: ClientLevel, private val records: ServerRecords, bobby: BobbyTarget, factory: PalettedContainerFactory, private val workers: Executor,
     /** Keeps a chunk you visited before the server's land first changes it. False if there is no room for it. */
     private val keep: (ChunkPos, CompoundTag) -> Boolean,
 ) : LandTarget {
@@ -91,6 +92,7 @@ internal class BobbyLand(
         // Without room for a copy your land stays as it is.
         if (yours != null && !keep(chunk.pos, yours)) return true
         storage.save(chunk.pos, tag)
+        records.bobbySyncIndex.remove(MapExposerClient.dimensionOf(level), chunk.pos.x(), chunk.pos.z())
         if (saved.incrementAndGet() % WRITTEN_EVERY == 0) {
             // Only to wait for. One failed write, maybe not even ours, must not stop everything after it.
             written = storage.synchronize(false).exceptionally { error ->

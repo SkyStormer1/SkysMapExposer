@@ -1,9 +1,11 @@
 package com.skystormer.skysmapexposer.serverdata
 
+import com.skystormer.skysmapexposer.Worlds
 import com.skystormer.skysmapexposer.Clock
 import com.skystormer.skysmapexposer.MapExposerClient
 import com.skystormer.skysmapexposer.MapMods
 import com.skystormer.skysmapexposer.ServerRecords
+import com.skystormer.skysmapexposer.terrain.FarStores
 import net.minecraft.client.multiplayer.ClientLevel
 import net.minecraft.nbt.CompoundTag
 import net.minecraft.world.level.chunk.LevelChunk
@@ -22,8 +24,8 @@ import java.util.concurrent.ConcurrentHashMap
  */
 object MapSkip {
 
-    /** A chunk Bobby shows that is not yours: the server's, or else BlueMap's. */
-    private class Note(val servers: Boolean) {
+    /** A chunk Bobby shows that is not as you saw it: the server's, or else BlueMap's; [yours] is one you did see, with something of BlueMap's in it. */
+    private class Note(val servers: Boolean, val yours: Boolean) {
         /** The map was offered it, and that is written down. */
         @Volatile var offered = false
     }
@@ -50,17 +52,22 @@ object MapSkip {
     fun made(chunk: LevelChunk?, tag: CompoundTag?) {
         if (chunk == null || tag == null) return
         val servers = SavedChunk.isServers(tag)
-        if (servers || tag.getBooleanOr(SavedChunk.BLUEMAP, false)) notes[chunk] = Note(servers)
+        val yours = SavedChunk.isOverSeen(tag)
+        if (servers || yours || tag.getBooleanOr(SavedChunk.BLUEMAP, false)) notes[chunk] = Note(servers, yours)
     }
 
     /** Whether a map must not draw [chunk]. Asked for each chunk a map looks at, on its own threads. */
     @JvmStatic
     fun skips(chunk: Any?): Boolean {
         if (chunk !is LevelChunk || !MapExposerClient.isBobbyChunk(chunk)) return false
+        // It is asked again later, when it is known which world this is.
+        if (isAnothers(chunk)) return true
         val note = notes[chunk]
         if (!ServerData.onMaps && skips(bobbys = true, bobbyTells) { note?.servers == true }) return true
         val records = ServerRecords.current ?: return false
         if (note == null) return false
+        // Far terrain takes up what BlueMap shows there, your map only if you let it (live sync's own setting for it).
+        if (note.yours) return true
         val dimension = MapExposerClient.dimensionOf(chunk.level)
         val (x, z) = chunk.pos.x() to chunk.pos.z()
         // Your map has the server's land there already, which is better. Its real biomes would turn into guesses again.
@@ -75,6 +82,19 @@ object MapSkip {
             }
         }
         return false
+    }
+
+    /**
+     * Whether Bobby shows [chunk] from another of the server's worlds, or may do, as it can't tell them apart ([FarStores]).
+     * One you saw in this world is left out too: your map drew it when you were there.
+     */
+    private fun isAnothers(chunk: LevelChunk): Boolean =
+        MapExposerClient.isBobbyChunk(chunk) && (Worlds.waiting || isAnothers(FarStores.bobbyShows, notes[chunk] != null))
+
+    internal fun isAnothers(shows: FarStores.Shown, ours: Boolean): Boolean = when (shows) {
+        FarStores.Shown.THIS_ONES -> false
+        FarStores.Shown.MIXED -> !ours
+        FarStores.Shown.ANOTHERS -> true
     }
 
     /** Whether your map may have drawn BlueMap's land there by itself, because Bobby showed it. */
@@ -122,7 +142,7 @@ object MapSkip {
         val real = synchronized(reals) { reals.getOrPut(chunk) { Real(null, null) } }
         if (real.drawn) return
         val (x, z) = chunk.pos.x() to chunk.pos.z()
-        if (around && (-1..1).any { dz -> (-1..1).any { dx -> chunk.level.getChunk(x + dx, z + dz, ChunkStatus.FULL, false) == null } }) return
+        if (around && (-1..1).any { dz -> (-1..1).any { dx -> chunk.level.getChunk(x + dx, z + dz, ChunkStatus.FULL, false).let { it == null || it is LevelChunk && isAnothers(it) } } }) return
         real.drawn = true
         if (real.gone) real.records?.drawnLate(dimensionOf(chunk), x, z)
     }

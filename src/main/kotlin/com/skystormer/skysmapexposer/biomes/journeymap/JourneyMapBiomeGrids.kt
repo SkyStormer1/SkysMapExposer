@@ -63,7 +63,7 @@ internal object JourneyMapBiomeGrids {
         if (imported.isEmpty) grid else BiomeGrids.merged(grid.biomes, overKept = false) { x, z -> imported.atBlock(x, z) }?.let { Grid(it, grid.heights, grid.fileTime) } ?: grid
 
     /** Where [area]'s grid is kept between games, in this mod's folder for the server; null outside one. Client thread. */
-    internal fun saved(area: Area): Path? = Session.folderHere()?.resolve("journeymap-biome-grids")?.resolve(SafeFiles.name(area.dimension))
+    internal fun saved(area: Area): Path? = Session.folderHere()?.resolve("journeymap-biome-grids")?.resolve(SafeFiles.name(Session.keyHere(area.dimension)))
         ?.resolve(area.layer?.let { "cave$it" } ?: "surface")?.resolve("${area.x},${area.z}.grid")
 
     /**

@@ -21,6 +21,12 @@ interface SavedRecord {
     fun takeAll(): List<() -> Unit>
 }
 
+/** A record with files of its own for each world of a dimension. */
+interface WorldRecord {
+    /** Its files for the main world of [dimension], and those for the world it is used for now, in the order they are to be copied. */
+    fun filesOf(dimension: String): List<Pair<Path, Path>>
+}
+
 /**
  * What changed in a record since its file was last written as a whole. It goes to the end of a small file beside it
  * (`.new`), which is cheap enough to do every few seconds, so a crash loses next to nothing. Read back, those changes are
@@ -121,10 +127,13 @@ class RecordJournal(private val fileFor: (dimension: String) -> Path) {
         return end > 0
     }
 
-    private fun pathOf(dimension: String): Path = fileFor(dimension).let { it.resolveSibling("${it.fileName}.new") }
+    private fun pathOf(dimension: String): Path = beside(fileFor(dimension))
 
-    private companion object {
+    companion object {
+        /** The small file beside the whole one in [file]. */
+        internal fun beside(file: Path): Path = file.resolveSibling("${file.fileName}.new")
+
         /** The bytes of one change. */
-        const val ENTRY = 12
+        private const val ENTRY = 12
     }
 }

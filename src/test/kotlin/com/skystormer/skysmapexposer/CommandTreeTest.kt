@@ -128,7 +128,7 @@ private const val EXPECTED = """
 /mapexposer season remove
 /mapexposer season set <time: greedy_phrase>
 /mapexposer setup
-/mapexposer setup find|link <offer: single_word>
+/mapexposer setup find|link|notworld|same <offer: single_word>
 /mapexposer setup off
 /mapexposer setup off <offer: single_word>
 /mapexposer share <player: single_word?> waypoints

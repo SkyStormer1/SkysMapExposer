@@ -4,29 +4,30 @@ import com.skystormer.skysmapexposer.FailurePause
 import com.skystormer.skysmapexposer.said
 
 /**
- * Keeps trouble with Voxy to Voxy: live sync goes on for your map and the other mods, as it does when one of those has some
- * ([CopySync]). After [LIMIT] errors in a row Voxy is left alone for a while, longer each time, and is to be opened anew
+ * Keeps trouble with far terrain mod [name] to that mod: live sync goes on for your map and the others.
+ * After [LIMIT] errors in a row it is left alone for a while, longer each time, and is to be opened anew
  * ([reopen]), as it may have closed the world it had. Live sync's thread, but where noted.
  */
-internal class VoxyGuard(
+internal class SyncGuard(
+    private val name: String,
     clock: () -> Long = System::nanoTime,
     private val warn: (String) -> Unit,
-    /** Voxy works again after it was left alone: what it missed is to be looked for. */
+    /** It works again after it was left alone: what it missed is to be looked for. */
     private val isBack: () -> Unit,
 ) {
     private val pause = FailurePause(LIMIT, FIRST_PAUSE_NS, LONGEST_PAUSE_NS, clock)
     private var warned = 0
     private var leftAlone = false
 
-    /** What is wrong with Voxy now, or null. Any thread. */
+    /** What is wrong with it now, or null. Any thread. */
     @Volatile var error: String? = null
         private set
 
-    /** Whether Voxy is to be opened anew: set here, and taken back by whoever does it, on the client thread. */
+    /** Whether it is to be opened anew: set here, and taken back by whoever does it, on the client thread. */
     @Volatile var reopen = false
 
     /**
-     * What [work] on Voxy gives, or null where it failed, or while Voxy is left alone. Then nothing is settled. Voxy counts as
+     * What [work] on the mod gives, or null where it failed, or while the mod is left alone. Then nothing is settled. It counts as
      * working again once [proves] says that this shows it: that it could be read says nothing of whether it can be written to.
      */
     fun <T : Any> ask(proves: (T) -> Boolean = { true }, work: () -> T?): T? {
@@ -35,6 +36,9 @@ internal class VoxyGuard(
             work()?.also { if (proves(it)) worked() }
         } catch (e: InterruptedException) {
             throw e
+        } catch (_: SyncTarget.Closed) {
+            // You are leaving.
+            null
         } catch (e: Exception) {
             failed(e)
             null
@@ -45,7 +49,7 @@ internal class VoxyGuard(
     }
 
     /**
-     * Once Voxy was left alone long enough, sees by [read] whether it is there again. Nothing else might ask it any more, as
+     * Once it was left alone long enough, sees by [read] whether it is there again. Nothing else might ask it any more, as
      * live sync has gone past all ground by then. If it then can't be written to, it is left alone at once, and longer.
      */
     fun lookAgain(read: () -> Any?) {
@@ -65,7 +69,7 @@ internal class VoxyGuard(
 
     private fun failed(e: Throwable) {
         error = e.said
-        if (warned++ < MOST_WARNED) warn("Voxy live sync: $e")
+        if (warned++ < MOST_WARNED) warn("$name live sync: $e")
         pause.failed()
         if (pause.mayTry()) return
         leftAlone = true

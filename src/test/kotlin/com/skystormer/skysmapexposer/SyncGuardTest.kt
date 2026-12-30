@@ -1,6 +1,7 @@
 package com.skystormer.skysmapexposer
 
-import com.skystormer.skysmapexposer.terrain.VoxyGuard
+import com.skystormer.skysmapexposer.terrain.SyncGuard
+import com.skystormer.skysmapexposer.terrain.SyncTarget
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -8,13 +9,13 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
-/** Live sync goes on without Voxy while that has trouble, and finds it again. */
-class VoxyGuardTest {
+/** Live sync goes on without a far terrain mod while that has trouble, and finds it again. */
+class SyncGuardTest {
 
     private var now = 0L
     private var back = 0
     private val said = ArrayList<String>()
-    private val guard = VoxyGuard({ now }, { said += it }) { back++ }
+    private val guard = SyncGuard("Voxy", { now }, { said += it }) { back++ }
 
     private fun fail(e: Throwable = IllegalStateException("gone")) = assertNull(guard.ask<Int> { throw e })
 
@@ -105,5 +106,12 @@ class VoxyGuardTest {
         assertEquals(5, said.size)
         assertThrows(InterruptedException::class.java) { guard.ask<Int> { throw InterruptedException() } }
         assertEquals(5, said.size)
+    }
+
+    @Test
+    fun `a mod that closed its world as you leave is not warned of`() {
+        fail(SyncTarget.Closed("has no world loaded"))
+        assertNull(guard.error)
+        assertTrue(said.isEmpty(), said.toString())
     }
 }

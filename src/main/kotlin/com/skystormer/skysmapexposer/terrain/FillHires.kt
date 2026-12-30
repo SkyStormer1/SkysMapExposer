@@ -45,19 +45,20 @@ internal object FillHires {
     internal class HiresTileEntry(val tile: ChunkRebuilder.Tile, override val hash24: Int, override val modifiedAtMs: Long) : Tile3d
 
     /**
-     * Puts what the flat tiles look like on the records of the mods live sync can keep up to date ([LiveCopy.flat]), before ground
+     * Puts what the flat tiles look like on the records of the mods live sync can keep up to date ([SyncRecords.flat]), before ground
      * is filled under them: only then does a change made during the fill, or before live sync first looks, stand out later.
      * Kept whether live sync is on or not. On the fill's own thread.
      */
     internal class FlatBefore(private val job: FillJob, private val blueMap: BlueMap, private val tileSize: Int, private val rendered: Set<Pair<Int, Int>>) {
-        private val copies = job.targets.filterIsInstance<LiveCopy>().filter { it.unfit() == null }
+        // Voxy's goes on record as live sync goes through it.
+        private val mods = job.targets.filter { it !is VoxyTarget }.mapNotNull { it.sync(job.session, job.dimension) }.filter { it.unfit() == null }
 
         /** What each tile was last put on record as, this fill. */
         private val done = HashMap<Pair<Int, Int>, Int>()
 
         /** Before the 3D tiles under [chunks] are downloaded. One that cannot be had stays off the record: all of its ground is looked at then. */
         fun download(chunks: List<ChunkPos>) {
-            if (copies.isEmpty()) return
+            if (mods.isEmpty()) return
             for (at in tilesOver(chunks)) {
                 if (at in done || at !in rendered || job.cancelled) continue
                 done[at] = 0
@@ -77,7 +78,7 @@ internal object FillHires {
 
         /** Before [chunks] built from the flat tiles themselves are handed over. */
         fun use(chunks: List<ChunkPos>, tile: (Int, Int) -> BlueMapPicture.Tile?) {
-            if (copies.isEmpty()) return
+            if (mods.isEmpty()) return
             for (at in tilesOver(chunks)) tile(at.first, at.second)?.let { put(at, it, System.currentTimeMillis()) }
         }
 
@@ -85,17 +86,18 @@ internal object FillHires {
             val hashes = FlatRecord.hashes(tile)
             // The same again: what was filled under it since is no older ground.
             if (done.put(at, hashes.contentHashCode()) == hashes.contentHashCode()) return
-            for (copy in copies) {
-                val ours by lazy { oursUnder(copy, at) }
-                copy.flat.beforeFill(job.dimension, at.first, at.second, hashes, seenAt) { cell ->
-                    ours?.let { known -> CopySync.chunksIn(at.first, at.second, tileSize, cell).any { it in known } } ?: true
+            for (mod in mods) {
+                val ours by lazy { oursUnder(mod, at) }
+                mod.records.flat.beforeFill(job.dimension, at.first, at.second, hashes, seenAt) { cell ->
+                    ours?.let { known -> FlatRecord.chunksIn(at.first, at.second, tileSize, cell).any { it in known } } ?: true
                 }
             }
         }
 
         /** What was filled there before, or null when the mod cannot say: then all of it may be. */
-        private fun oursUnder(copy: LiveCopy, at: Pair<Int, Int>): Set<ChunkPos>? = try {
-            copy.ours((0 until FlatRecord.cells(tileSize)).flatMap { CopySync.chunksIn(at.first, at.second, tileSize, it) }.distinct())
+        private fun oursUnder(mod: SyncTarget, at: Pair<Int, Int>): Set<ChunkPos>? = try {
+            val under = (0 until FlatRecord.cells(tileSize)).flatMap { FlatRecord.chunksIn(at.first, at.second, tileSize, it) }.distinct()
+            under.zip(mod.has(under)).filter { it.second == Has.BLUEMAPS }.mapTo(HashSet()) { it.first }
         } catch (e: InterruptedException) {
             throw e
         } catch (e: Exception) {
@@ -186,7 +188,7 @@ internal object FillHires {
                 runCatching { Files.deleteIfExists(file) }
             }
             if (bytes == null || faces == null) return null
-            return HiresTileEntry(ChunkRebuilder.Tile(faces, layout.blockX(tx), layout.blockZ(tz)), VoxySyncIndex.bytesHash24(bytes), modifiedAt)
+            return HiresTileEntry(ChunkRebuilder.Tile(faces, layout.blockX(tx), layout.blockZ(tz)), SyncIndex.bytesHash24(bytes), modifiedAt)
         }
 
         /** A piece starting no longer waits for its [tiles]; returns those no later piece reads, for [lastUsed]. */

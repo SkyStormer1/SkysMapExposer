@@ -1,6 +1,6 @@
 package com.skystormer.skysmapexposer.overlay.journeymap
 
-import com.skystormer.skysmapexposer.terrain.CopySync
+import com.skystormer.skysmapexposer.terrain.FlatRecord
 import com.skystormer.skysmapexposer.InRegion
 import com.skystormer.skysmapexposer.MapExposerClient
 import com.skystormer.skysmapexposer.download.journeymap.JourneyMapRegionJob
@@ -396,7 +396,7 @@ internal object JourneyMapTerrain {
 
         // Only where JourneyMap has nothing, as on Xaero's map: over what you have explored nothing seems to be missing.
         held.loading = if (coming.isEmpty()) NO_TILES else coming.filter { (x, z) ->
-            CopySync.chunksOver(maxOf(x, square.westX)..minOf(x + size, square.westX + square.span) - 1, maxOf(z, square.northZ)..minOf(z + size, square.northZ + square.span) - 1).any {
+            FlatRecord.chunksOver(maxOf(x, square.westX)..minOf(x + size, square.westX + square.span) - 1, maxOf(z, square.northZ)..minOf(z + size, square.northZ + square.span) - 1).any {
                 val at = ((it.z() shr 5) - square.z * group) * group + (it.x() shr 5) - square.x * group
                 !regions[at].get(InRegion.index(it.x(), it.z()))
             }

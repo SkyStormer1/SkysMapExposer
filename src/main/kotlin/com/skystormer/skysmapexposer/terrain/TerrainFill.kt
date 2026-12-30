@@ -256,7 +256,7 @@ object TerrainFill {
             // A stop interrupts this thread; cleared, or the saving and waiting below would fail at once.
             Thread.interrupted()
             runCatching { job.session.saveVoxySync() }
-            runCatching { job.session.saveCopies() }
+            runCatching { job.session.saveOthers() }
             job.noted.countDown()
             // Live sync looks at it soon, as it can only find changes in ground it has on record.
             if (Config.farLiveSync) job.session.flatRecord.checkedAt.remove(job.dimension)
@@ -277,7 +277,7 @@ object TerrainFill {
     }
 
     /** Where a fill keeps the tiles a later piece still needs, while it runs: [session]'s `fill-tiles` folder. */
-    internal fun sparesOf(session: Session): Path = session.folder.resolve("fill-tiles")
+    internal fun sparesOf(session: Session): Path = session.blueMapFolder.resolve("fill-tiles")
 
     /**
      * Deletes the 3D tiles earlier versions kept on disk for a week, in [session]'s `hires` folder

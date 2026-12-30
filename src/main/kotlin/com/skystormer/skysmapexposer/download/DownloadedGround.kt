@@ -7,7 +7,7 @@ import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.backups.RecordsThen
 import com.skystormer.skysmapexposer.overlay.VisitLog
 import com.skystormer.skysmapexposer.serverdata.ServerGround
-import com.skystormer.skysmapexposer.terrain.VoxySyncIndex
+import com.skystormer.skysmapexposer.terrain.SyncIndex
 import java.nio.file.Path
 import java.util.BitSet
 import kotlin.math.abs
@@ -158,7 +158,7 @@ object DownloadedGround {
     class Guesses(val gone: List<Pair<Int, Int>>, val back: List<Pair<Int, Int>>)
 
     internal fun restored(
-        ground: VisitLog, synced: VoxySyncIndex, dimension: String, regions: Collection<Pair<Int, Int>>, copiedAt: Long?,
+        ground: VisitLog, synced: SyncIndex, dimension: String, regions: Collection<Pair<Int, Int>>, copiedAt: Long?,
         servers: (chunkX: Int, chunkZ: Int, since: Int) -> Unit = { _, _, _ -> },
     ) {
         val since = copiedAt?.let(Clock::minutesOf) ?: 0

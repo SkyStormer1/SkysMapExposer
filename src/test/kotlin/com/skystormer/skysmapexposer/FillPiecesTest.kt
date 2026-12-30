@@ -26,8 +26,8 @@ import com.skystormer.skysmapexposer.terrain.FillTracker.Counts
 import com.skystormer.skysmapexposer.terrain.FillTracker.trackerFor
 import com.skystormer.skysmapexposer.terrain.LiveSyncArea
 import com.skystormer.skysmapexposer.terrain.TerrainFill
-import com.skystormer.skysmapexposer.terrain.VoxySyncIndex
-import com.skystormer.skysmapexposer.terrain.VoxySyncPolicy.ChunkAction
+import com.skystormer.skysmapexposer.terrain.SyncIndex
+import com.skystormer.skysmapexposer.terrain.SyncPolicy.ChunkAction
 import com.sun.net.httpserver.HttpServer
 import net.minecraft.core.registries.Registries
 import net.minecraft.world.level.ChunkPos
@@ -251,7 +251,7 @@ class FillPiecesTest {
         for (x in listOf(3, 45, 83, 159)) for (z in listOf(3, 159)) assertEquals(20 + x / 40, game.top(x, z), "$x $z")
         assertNull(game.top(165, 3))
         val packed = game.session.voxySyncIndex.get(OVERWORLD, 9, 9)
-        assertTrue(packed > 0 && !VoxySyncIndex.isHires3d(packed))
+        assertTrue(packed > 0 && !SyncIndex.isHires3d(packed))
         assertEquals(square, asked.toSet())
         assertEquals(square.size, asked.size, "each tile downloaded once")
         assertEquals(job.totalTiles, job.doneTiles.get())

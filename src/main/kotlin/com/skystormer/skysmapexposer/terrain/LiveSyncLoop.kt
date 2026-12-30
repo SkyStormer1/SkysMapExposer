@@ -12,6 +12,7 @@ import com.skystormer.skysmapexposer.terrain.LiveSyncArea.tileInRadius
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.MapMods
 import com.skystormer.skysmapexposer.serverdata.ServerData
+import net.minecraft.world.level.ChunkPos
 import kotlin.math.abs
 import com.skystormer.skysmapexposer.terrain.LiveSync.playerChunkX
 import com.skystormer.skysmapexposer.terrain.LiveSync.playerChunkZ
@@ -28,18 +29,16 @@ internal class LiveSyncLoop(private val job: LiveSyncJob, tools: LiveSyncTools, 
     private val layout = tools.layout
     private val tileSize = tools.tileSize
     private val detailed = tools.detailed
-    private val detailedForVoxy = tools.detailedForVoxy
     private val worldMapGuesses = tools.worldMapGuesses
     private val surfaceBuilder = tools.surfaceBuilder
 
     private fun rebuildQueues(centreCx: Int, centreCz: Int, radiusBlocks: Int): Pair<List<Pair<Int, Int>>, List<Pair<Int, Int>>> {
-        // Bobby and Distant Horizons are not gone through: only what changes is looked at.
-        if (!job.voxyEnabled && !job.worldMapEnabled) return emptyList<Pair<Int, Int>>() to emptyList()
+        if (job.far.isEmpty() && !job.worldMapEnabled) return emptyList<Pair<Int, Int>>() to emptyList()
         val surface = buildSurfaceSpiral(tiles.rendered, tileSize, centreCx, centreCz, radiusBlocks)
-        if (detailedForVoxy == null) return emptyList<Pair<Int, Int>>() to surface
+        if (detailed == null || !job.far3d) return emptyList<Pair<Int, Int>>() to surface
         val hiresRadius = HybridCore.within(job.source, radiusBlocks)
-        val hires = buildHiresSpiral(tiles.rendered, tileSize, detailedForVoxy.layout, centreCx, centreCz, hiresRadius)
-        val overCap = HybridCore.isFull(job.source, job.session.voxySyncIndex, job.dimension)
+        val hires = buildHiresSpiral(tiles.rendered, tileSize, detailed.layout, centreCx, centreCz, hiresRadius)
+        val overCap = job.isFull
         val outerSurface = if (job.worldMapEnabled || overCap) {
             surface
         } else if (job.source == Config.TerrainFillSource.HYBRID && HybridCore.hasMore(radiusBlocks)) {
@@ -74,19 +73,19 @@ internal class LiveSyncLoop(private val job: LiveSyncJob, tools: LiveSyncTools, 
     /** Those of [surfaceQueue] still to be gone through: some are, out of turn, while they are at hand ([flatTile]). */
     private val surfaceLeft = HashSet<Pair<Int, Int>>()
     private var surfaceIndex = 0
-    private var budgetFull = HybridCore.isFull(job.source, job.session.voxySyncIndex, job.dimension)
+    private var budgetFull = job.isFull
     // Checked soon after you join, for what changed while you were away; not again each time you change dimension.
     private val startedAt = System.currentTimeMillis()
     private var lastRevalidatedAt = FlatRecord.countFrom(startedAt, job.session.flatRecord.checkedAt[job.dimension])
     private var spiralStep = 0
     private var checkStep = 0
-    private var copyStep = 0
+    private var lastSettledAt = 0L
     private var lastSavedAt = System.currentTimeMillis()
     private var heardPutAt = lastSavedAt
 
     init {
         // Warm the active sync indexes on the worker thread so the settings screen never reads them from disk.
-        if (job.voxyEnabled) job.session.voxySyncIndex.count(job.dimension)
+        job.far.forEach { it.index.count(job.dimension) }
         if (job.worldMapEnabled) job.session.worldMapSyncIndex.count(job.dimension)
         startQueues(spiralCenterX, spiralCenterZ, spiralRadius)
     }
@@ -117,12 +116,12 @@ internal class LiveSyncLoop(private val job: LiveSyncJob, tools: LiveSyncTools, 
             val now = System.currentTimeMillis()
             saveNowAndThen(now)
             beginCheck(now)
-            voxyAgain()
+            modsAgain()
             if (changedHires(now)) continue
             val worldMapQueueFull = job.worldMapEnabled && MapMods.adapter?.liveSyncQueueFull() == true
             if (!worldMapQueueFull && (changedSurface(now) || tileFromScreen())) continue
             if (hiresAgain(now) || surfaceAgain(now, worldMapQueueFull)) continue
-            if (changedCell() || changedCopyCell() || flatTile(now, worldMapQueueFull)) continue
+            if (changedCell() || flatTile(now, worldMapQueueFull)) continue
             followYou()
             nextGround(now, worldMapQueueFull)
         }
@@ -136,9 +135,9 @@ internal class LiveSyncLoop(private val job: LiveSyncJob, tools: LiveSyncTools, 
                 !TerrainFill.syncMayWork() ||
                 job.session.tiles.busy.get() > 0 ||
                 System.currentTimeMillis() < tiles.nextRetryAt ||
-                (job.voxyEnabled && LiveSyncVoxy.isBehind()) ||
+                job.far.any(LiveSyncFar::isBehind) ||
                 ServerData.diskFull ||
-                (!job.voxyEnabled && job.copies.isEmpty() && job.worldMapEnabled && MapMods.adapter?.liveSyncQueueFull() == true)
+                (job.far.isEmpty() && job.worldMapEnabled && MapMods.adapter?.liveSyncQueueFull() == true)
             )
         ) {
             if (MemoryGuard.game.low) {
@@ -158,6 +157,10 @@ internal class LiveSyncLoop(private val job: LiveSyncJob, tools: LiveSyncTools, 
             job.session.saveVoxySync()
             job.session.records.saveMapSync()
             job.session.dhGround.save()
+        }
+        if (now - lastSettledAt >= SETTLE_EVERY_MS) {
+            lastSettledAt = now
+            for (mod in job.far) mod.guard.ask({ false }) { mod.sync.settle() }
         }
     }
 
@@ -181,9 +184,6 @@ internal class LiveSyncLoop(private val job: LiveSyncJob, tools: LiveSyncTools, 
             checks.flatTried.clear()
             checks.flatToCheck.clear()
             checks.changedCells.clear()
-            job.copySync.cells.clear()
-            checks.copyTries.clear()
-            checks.copyHeld.clear()
             checks.flatChecked.clear()
             checks.flatLeft.clear()
             checks.surfaceChecked.clear()
@@ -192,17 +192,16 @@ internal class LiveSyncLoop(private val job: LiveSyncJob, tools: LiveSyncTools, 
         }
     }
 
-    /** Looks for Voxy again after trouble with it, and once it is there goes through all ground again: new ground now, and what changed with the next check. */
-    private fun voxyAgain() {
-        if (!job.voxyEnabled) return
-        job.voxy.lookAgain { job.target?.wantsSectionColumn(playerChunkX shr 1, playerChunkZ shr 1) }
-        if (!job.voxyIsBack) return
-        job.voxyIsBack = false
+    /** Looks for a mod again after trouble with it, and once it is there goes through all ground again: new ground now, and what changed with the next check. */
+    private fun modsAgain() {
+        for (mod in job.far) mod.guard.lookAgain { mod.sync.has(listOf(ChunkPos(playerChunkX, playerChunkZ))) }
+        if (job.far.none { it.isBack }) return
+        job.far.forEach { it.isBack = false }
         job.revalidateRequested = true
         startQueues(playerChunkX, playerChunkZ, syncRadius)
     }
 
-    /** How far from you Voxy gets 3D ground, 0 for no limit: in Hybrid only near you. */
+    /** How far from you there is 3D ground, 0 for no limit: in Hybrid only near you. */
     private val hiresRadius: Int
         get() = HybridCore.within(job.source, syncRadius)
 
@@ -212,11 +211,10 @@ internal class LiveSyncLoop(private val job: LiveSyncJob, tools: LiveSyncTools, 
         if (detailed != null && liveHires != null) {
             val saidAt = job.liveHiresQueue.polledSaidAt
             job.hiresInWork = liveHires to saidAt
-            var left = job.voxy3d
+            var left = job.far3d
             // Kept from before this change.
             synchronized(tiles.hiresCache) { tiles.hiresCache[liveHires]?.let { if (it.fetchedAt <= saidAt) tiles.hiresCache.remove(liveHires) } }
-            var copiesLeft = job.copies.isNotEmpty()
-            if (job.voxy3d && hiresTileInRadius(liveHires.first, liveHires.second, detailed.layout, playerChunkX, playerChunkZ, hiresRadius)) {
+            if (job.far3d && hiresTileInRadius(liveHires.first, liveHires.second, detailed.layout, playerChunkX, playerChunkZ, hiresRadius)) {
                 // Downloaded since, as a neighbour of another: it has the change already.
                 var kept = synchronized(tiles.hiresCache) { tiles.hiresCache[liveHires] }
                 val looked = checks.syncHires(
@@ -232,16 +230,8 @@ internal class LiveSyncLoop(private val job: LiveSyncJob, tools: LiveSyncTools, 
                 else if (looked.againAt > 0L) job.liveHiresQueue.again(liveHires.first, liveHires.second, saidAt, looked.againAt)
                 left = !looked.done && !job.liveHiresQueue.contains(liveHires)
             }
-            // After Voxy, whose download is used again.
-            if (job.copies.isNotEmpty() && hiresTileInRadius(liveHires.first, liveHires.second, detailed.layout, playerChunkX, playerChunkZ, syncRadius)) {
-                val looked = checks.syncCopies(job.copies, liveHires.first, liveHires.second, seenAt = now, oldUntil = saidAt)
-                if ((looked.failed || looked.later) && now - saidAt < LIVE_RETRY_FOR_MS) {
-                    job.liveHiresQueue.again(liveHires.first, liveHires.second, saidAt, now + LIVE_RETRY_WAIT_MS)
-                }
-                copiesLeft = !looked.settled && !job.liveHiresQueue.contains(liveHires)
-            }
             // Out of range or not written: found again by its flat tile, when you get there.
-            if (left || copiesLeft) leaveOpen(job, liveHires.first, liveHires.second, saidAt, left, copiesLeft).forEach(checks.flatChecked::changed)
+            if (left) leaveOpen(job, liveHires.first, liveHires.second, saidAt).forEach(checks.flatChecked::changed)
             if (!job.stopped) job.hiresInWork = null
             return true
         }
@@ -269,9 +259,11 @@ internal class LiveSyncLoop(private val job: LiveSyncJob, tools: LiveSyncTools, 
                 if (serverHasSome(job, live.first, live.second, tileSize)) checks.leftToServer += live
                 if (!looked.failed && !looked.refused && !serverHasAll(job, job.mods, live.first, live.second, tileSize)) checks.surfaceChecked.checked(live, chunkX, chunkZ, radius)
                 if (looked.failed && now - saidAt < LIVE_RETRY_FOR_MS) job.liveQueue.again(live.first, live.second, saidAt, now + LIVE_RETRY_WAIT_MS)
+                // A mod was still busy with a place under it: not on record before that is written.
+                else if (looked.againAt > 0L) job.liveQueue.again(live.first, live.second, saidAt, looked.againAt)
                 // Which of its squares changed: those may be ground you explored. And what it looks like
                 // now goes on record, so a change made while you are away stands out.
-                else if ((job.voxyEnabled || job.copies.isNotEmpty()) && live !in checks.flatToCheck) checks.flatToCheck += live
+                else if (job.far.isNotEmpty() && live !in checks.flatToCheck) checks.flatToCheck += live
             }
             return true
         }
@@ -300,9 +292,9 @@ internal class LiveSyncLoop(private val job: LiveSyncJob, tools: LiveSyncTools, 
     /** A 3D tile that failed a while ago. */
     private fun hiresAgain(now: Long): Boolean {
         // Tiles that failed a while ago, by content: a chunk may have been built without them.
-        val hiresAgain = if (detailedForVoxy != null) job.hiresRetry.next(now) else null
-        if (detailedForVoxy != null && hiresAgain != null) {
-            if (hiresTileInRadius(hiresAgain.first, hiresAgain.second, detailedForVoxy.layout, playerChunkX, playerChunkZ, hiresRadius)) {
+        val hiresAgain = if (detailed != null) job.hiresRetry.next(now) else null
+        if (detailed != null && hiresAgain != null) {
+            if (hiresTileInRadius(hiresAgain.first, hiresAgain.second, detailed.layout, playerChunkX, playerChunkZ, hiresRadius)) {
                 checks.syncHires(hiresAgain.first, hiresAgain.second, forceNetwork = false, checkContentHash = true)
             } else job.hiresRetry.done(hiresAgain)
             return true
@@ -326,13 +318,13 @@ internal class LiveSyncLoop(private val job: LiveSyncJob, tools: LiveSyncTools, 
     private fun changedCell(): Boolean {
         // In turns with new ground, so neither waits for all of the other.
         val cell = if (hiresIndex < hiresQueue.size && ++checkStep % 2 != 0) null else checks.changedCells.removeFirstOrNull()
-        if (cell != null && detailedForVoxy != null) {
+        if (cell != null && detailed != null) {
             synchronized(tiles.hiresCache) { tiles.hiresCache.entries.removeIf { (tile, kept) -> kept == null || !checks.hasChange(tile, kept, cell.seenAt) } }
             val (x, z) = FlatRecord.blocks(cell.tx, cell.tz, tileSize, cell.cell)
             var looked = Looked(true)
             tiles.looking = true
-            for ((hx, hz) in detailedForVoxy.layout.tilesOver(x.first, z.first, x.last, z.last)) {
-                looked += checks.syncHires(hx, hz, forceNetwork = false, checkContentHash = true) { pos ->
+            for ((hx, hz) in detailed.layout.tilesOver(x.first, z.first, x.last, z.last)) {
+                looked += checks.syncHires(hx, hz, forceNetwork = false, checkContentHash = true, mods = listOf(cell.mod)) { pos ->
                     // The square changed, not all that its 3D tiles cover.
                     if (pos.maxBlockX >= x.first && pos.minBlockX <= x.last && pos.maxBlockZ >= z.first && pos.minBlockZ <= z.last) cell.changedAfter else 0L
                 }
@@ -341,32 +333,7 @@ internal class LiveSyncLoop(private val job: LiveSyncJob, tools: LiveSyncTools, 
             if (looked.againAt > 0L) checks.flatHeld[cell.tx to cell.tz] = looked.againAt
             // Anything not looked at, held back or not written stays off the record, for the next check.
             if (!looked.settled) checks.flatLeftOver(cell.tx to cell.tz)
-            if (looked.done && !job.stopped) job.session.flatRecord.set(job.dimension, cell.tx, cell.tz, cell.cells, cell.cell, cell.hash, cell.seenAt)
-            return true
-        }
-        return false
-    }
-
-    /** The same for Bobby or Distant Horizons. */
-    private fun changedCopyCell(): Boolean {
-        val copyCell = if (hiresIndex < hiresQueue.size && ++copyStep % 2 != 0) null else job.copySync.cells.removeFirstOrNull()
-        if (copyCell != null && detailed != null) {
-            val (x, z) = FlatRecord.blocks(copyCell.tx, copyCell.tz, tileSize, copyCell.cell)
-            var settled = true
-            var again = false
-            for ((hx, hz) in detailed.layout.tilesOver(x.first, z.first, x.last, z.last)) {
-                val looked = checks.syncCopies(listOf(copyCell.copy), hx, hz, seenAt = copyCell.seenAt, oldUntil = copyCell.oldUntil) { pos ->
-                    // The square changed, not all that its 3D tiles cover.
-                    pos.maxBlockX >= x.first && pos.minBlockX <= x.last && pos.maxBlockZ >= z.first && pos.minBlockZ <= z.last
-                }
-                settled = looked.settled && settled
-                again = again || looked.failed || looked.later
-            }
-            checks.holdFlat(copyCell.tx to copyCell.tz, again)
-            // As with Voxy's: what is not up to date stays off the record.
-            if (settled && job.isHere()) {
-                copyCell.copy.flat.set(job.dimension, copyCell.tx, copyCell.tz, copyCell.cells, copyCell.cell, copyCell.hash, copyCell.seenAt)
-            }
+            if (looked.done && !job.stopped) cell.mod.flat.set(job.dimension, cell.tx, cell.tz, cell.cells, cell.cell, cell.hash, cell.seenAt)
             return true
         }
         return false
@@ -379,7 +346,6 @@ internal class LiveSyncLoop(private val job: LiveSyncJob, tools: LiveSyncTools, 
     private fun flatTile(now: Long, worldMapQueueFull: Boolean): Boolean {
         checks.flatHeld.entries.firstOrNull { it.value <= now }?.key?.let { due ->
             checks.flatHeld.remove(due)
-            checks.copyHeld.remove(due)
             tiles.forget(due)
             if (due !in checks.flatToCheck) checks.flatToCheck += due
         }
@@ -397,7 +363,7 @@ internal class LiveSyncLoop(private val job: LiveSyncJob, tools: LiveSyncTools, 
 
     /** Starts over from where you are, once you have moved on, the radius changed, or there is as much 3D ground as there may be. */
     private fun followYou() {
-        val reachedBudget = !budgetFull && HybridCore.isFull(job.source, job.session.voxySyncIndex, job.dimension)
+        val reachedBudget = !budgetFull && job.isFull
         if (reachedBudget || abs(playerChunkX - spiralCenterX) >= REORDER_CHUNKS || abs(playerChunkZ - spiralCenterZ) >= REORDER_CHUNKS || spiralRadius != syncRadius) {
             if (reachedBudget) budgetFull = true
             spiralCenterX = playerChunkX
@@ -432,7 +398,7 @@ internal class LiveSyncLoop(private val job: LiveSyncJob, tools: LiveSyncTools, 
         val chunkZ = playerChunkZ
         val radius = syncRadius
         val check = tiles.checkContentOnSpiral || (checksBegun && checks.surfaceChecked.due(tx to tz, chunkX, chunkZ, radius))
-        if (check && job.voxyEnabled && checks.flatChecked.due(tx to tz, chunkX, chunkZ, radius)) checks.compareFlat(tx, tz)
+        if (check && job.far.isNotEmpty() && checks.flatChecked.due(tx to tz, chunkX, chunkZ, radius)) checks.compareFlat(tx, tz)
         tiles.looking = check
         val looked = checks.syncSurface(tx, tz, forceNetwork = false, checkContentHash = check)
         tiles.looking = false
@@ -442,7 +408,7 @@ internal class LiveSyncLoop(private val job: LiveSyncJob, tools: LiveSyncTools, 
 
     /** The next tile outwards from you; nothing left, and it rests a moment. */
     private fun nextGround(now: Long, worldMapQueueFull: Boolean) {
-        val canHires = detailedForVoxy != null && hiresIndex < hiresQueue.size
+        val canHires = detailed != null && hiresIndex < hiresQueue.size
         val canSurface = surfaceIndex < surfaceQueue.size && !worldMapQueueFull
         val pickSurface = canSurface && (!canHires || (++spiralStep % 2 == 0))
         if (pickSurface) {
@@ -477,6 +443,7 @@ internal class LiveSyncLoop(private val job: LiveSyncJob, tools: LiveSyncTools, 
         const val MAX_DEBOUNCE_MS = 30_000L
         const val HIRES_DEBOUNCE_MS = 10_000L
         const val HIRES_MAX_DEBOUNCE_MS = 25_000L
+        const val SETTLE_EVERY_MS = 1_000L
         const val SAVE_EVERY_MS = 60_000L
         const val PUT_HEARD_EVERY_MS = 10 * 60_000L
         const val REORDER_CHUNKS = 8

@@ -3,6 +3,7 @@ package com.skystormer.skysmapexposer.serverdata
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.backups.BobbyCopies
 import com.skystormer.skysmapexposer.terrain.BobbyTarget
+import com.skystormer.skysmapexposer.terrain.SyncIndex
 import net.minecraft.client.multiplayer.ClientLevel
 import net.minecraft.world.level.ChunkPos
 import net.minecraft.world.level.chunk.PalettedContainerFactory
@@ -13,9 +14,9 @@ internal object BobbyPutBack {
 
     /**
      * Puts [chunks] back where Bobby still has the server's land. One you visited since is newer, and stays. How many went
-     * back. Not on the client thread.
+     * back. [index] is live sync's record of Bobby: it stays, so only what BlueMap changes from now on goes in again. Not on the client thread.
      */
-    fun putBack(level: ClientLevel, chunks: Map<Pair<Int, Int>, ByteArray>): Int {
+    fun putBack(level: ClientLevel, chunks: Map<Pair<Int, Int>, ByteArray>, index: SyncIndex): Int {
         val storage = BobbyTarget.create(level, PalettedContainerFactory.create(level.registryAccess())).getOrThrow().storage
         var back = 0
         for ((at, bytes) in chunks) {
@@ -23,7 +24,8 @@ internal object BobbyPutBack {
             try {
                 val now = storage.read(pos).get(WAIT_S, TimeUnit.SECONDS).orElse(null)
                 if (!mayPutBack(SavedChunk.held(now).origin)) continue
-                storage.save(pos, BobbyCopies.tagOf(bytes))
+                val yours = BobbyCopies.tagOf(bytes)
+                index.rewrite { storage.save(pos, yours) }
                 back++
             } catch (e: Exception) {
                 Log.warn("Could not put chunk {}, {} back into Bobby: {}", at.first, at.second, e.toString())

@@ -2,7 +2,7 @@ package com.skystormer.skysmapexposer.overlay
 
 import com.skystormer.skysmapexposer.ChunkRecord
 import com.skystormer.skysmapexposer.chunkKey
-import com.skystormer.skysmapexposer.terrain.VoxySyncPolicy
+import com.skystormer.skysmapexposer.terrain.SyncPolicy
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap
 import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap
 import java.nio.file.Path
@@ -24,8 +24,8 @@ import java.util.concurrent.Executor
  * A dimension with no file of its own yet starts as a copy of what [startFrom] has of it, once.
  */
 class VisitLog(
-    folder: Path, io: Executor, prefix: String = "visits", private val startFrom: VisitLog? = null,
-) : ChunkRecord(folder, io, prefix, MAGIC, "visit") {
+    folder: Path, io: Executor, prefix: String = "visits", private val startFrom: VisitLog? = null, named: (String) -> String = { it },
+) : ChunkRecord(folder, io, prefix, MAGIC, "visit", named) {
 
     private val recentMillis = HashMap<String, Long2LongOpenHashMap>()
 
@@ -58,15 +58,15 @@ class VisitLog(
         return if (minute > 0) minute.toLong() * 60_000L else 0L
     }
 
-    /** Whether you were there within [VoxySyncPolicy.SELF_VOXEL_GRACE_MS]: other mods may still be saving the real chunk. */
+    /** Whether you were there within [SyncPolicy.SELF_VOXEL_GRACE_MS]: other mods may still be saving the real chunk. */
     fun seenJustNow(dimension: String, chunkX: Int, chunkZ: Int, nowMs: Long = System.currentTimeMillis()): Boolean {
         val seen = lastSeenMillis(dimension, chunkX, chunkZ)
-        return seen > 0L && nowMs - seen <= VoxySyncPolicy.SELF_VOXEL_GRACE_MS
+        return seen > 0L && nowMs - seen <= SyncPolicy.SELF_VOXEL_GRACE_MS
     }
 
     /** Whether you were there after [atMs], or so shortly before it that other mods may not have had the real chunk saved by then. */
     fun seenSince(dimension: String, chunkX: Int, chunkZ: Int, atMs: Long): Boolean =
-        lastSeenMillis(dimension, chunkX, chunkZ) > atMs - VoxySyncPolicy.SELF_VOXEL_GRACE_MS
+        lastSeenMillis(dimension, chunkX, chunkZ) > atMs - SyncPolicy.SELF_VOXEL_GRACE_MS
 
     /** Takes the chunk off the record, as if never seen. */
     @Synchronized

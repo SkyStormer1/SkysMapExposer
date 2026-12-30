@@ -7,7 +7,6 @@ import com.skystormer.skysmapexposer.MapMods
 import com.skystormer.skysmapexposer.ServerRecords
 import com.skystormer.skysmapexposer.backups.Backups
 import com.skystormer.skysmapexposer.backups.BobbyCopies
-import com.skystormer.skysmapexposer.backups.LiveCopies
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.daemonThreads
 import com.skystormer.skysmapexposer.terrain.BobbyTarget
@@ -18,10 +17,8 @@ import com.skystormer.skysmapexposer.terrain.VoxyTarget
 import net.minecraft.client.Minecraft
 import net.minecraft.client.multiplayer.ClientLevel
 import net.minecraft.core.registries.Registries
-import net.minecraft.nbt.CompoundTag
 import net.minecraft.world.level.ChunkPos
 import net.minecraft.world.level.chunk.PalettedContainerFactory
-import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -168,7 +165,7 @@ internal class Land(val level: ClientLevel, val records: ServerRecords) {
     }
 
     private fun create(mod: String): Result<LandTarget> = when (mod) {
-        "Bobby" -> BobbyTarget.create(level, factory).map { BobbyLand(level, it, factory, WORKERS, { pos, saved -> keepBobbys(pos, saved, it.folder) }) }
+        "Bobby" -> BobbyTarget.create(level, factory).map { BobbyLand(level, records, it, factory, WORKERS, { pos, saved -> BobbyCopies.keepLive(dimension, server, it.folder, pos.x(), pos.z(), saved) }) }
         MapLand.NAME -> mapLand()
         "Voxy" -> VoxyTarget.create(level).map { VoxyLand(level, dimension, records, it) }
         // A server that runs DH itself sends it better land than this, and DH then takes each chunk only once.
@@ -181,12 +178,6 @@ internal class Land(val level: ClientLevel, val records: ServerRecords) {
         if (!level.dimensionType().hasCeiling()) return Result.success(MapLand(dimension, records))
         val map = MapMods.adapter?.mappedFolder(dimension) ?: return Result.failure(IllegalStateException(Ui.text("skysmapexposer.serverdata.map_not_open")))
         return Result.success(MapLand(dimension, records, LayerLand(dimension, ServerRecords.mapKey(map), records, SavedChunk(factory, level.minSectionY, level.sectionsCount))))
-    }
-
-    /** Keeps a chunk you visited as Bobby has it ([BobbyCopies]), counted with the copies of your map. A working thread. */
-    private fun keepBobbys(pos: ChunkPos, saved: CompoundTag, store: Path?): Boolean {
-        val live = LiveCopies.of(LiveCopies.owner() ?: return false) ?: return false
-        return BobbyCopies(dimension, server, store, live::take) { live.batchForBobby(dimension, store) }.keep(pos.x(), pos.z(), saved)
     }
 
     /** Looks up again what the mods have everywhere, for example because BlueMap may have written there in the meantime. Client thread. */
@@ -391,12 +382,17 @@ internal class Land(val level: ClientLevel, val records: ServerRecords) {
     }
 
     private fun say(message: String, pos: ChunkPos, e: Throwable) {
-        if (!closed && failed.incrementAndGet() <= MAX_SAID) Log.warn(message, pos.x(), pos.z(), e.toString())
+        if (closed) return
+        val count = failed.incrementAndGet()
+        if (count <= MAX_SAID) Log.warn(message, pos.x(), pos.z(), e.toString())
+        // Where it went wrong, once: they are mostly all the same.
+        if (count == 1) Log.error("The first chunk that could not be saved", e)
     }
 
     /** Lets go of the level. What is still waiting is not saved, and the server is asked for it again next time. */
     fun close() {
         closed = true
+        if (failed.get() > MAX_SAID) Log.warn("{} chunks from the server could not be saved in all", failed.get())
         targets.forEach { runCatching { it.close() } }
         targets = emptyList()
         real.clear()

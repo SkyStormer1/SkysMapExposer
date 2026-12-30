@@ -20,7 +20,7 @@ object Seasons {
 
     /** Each dimension's season start on this server, as words. */
     fun list(): String {
-        val server = Config.serverFor(MapExposerClient.addressOf(Minecraft.getInstance()))
+        val server = Session.serverHere(MapExposerClient.addressOf(Minecraft.getInstance()))
             ?: return Ui.text("skysmapexposer.season.server_not_set_up")
         if (server.coverBefore.isEmpty()) return Ui.text("skysmapexposer.season.none_set")
         return Ui.text("skysmapexposer.season.starts", server.coverBefore.entries.joinToString(", ") { (dimension, millis) ->
@@ -40,9 +40,11 @@ object Seasons {
         dimension ?: return Ui.text("skysmapexposer.common.not_in_world")
         val name = Ui.nameOf(dimension)
         val millis = text?.let { parse(it) ?: return Ui.text("skysmapexposer.season.time_format") }
-        val cover = LinkedHashMap(server.coverBefore)
+        val world = Worlds.current?.forBlueMap?.get(dimension)
+        val set = if (world == null) server else server.worlds[world] ?: return Ui.text("skysmapexposer.season.world_not_set_up")
+        val cover = LinkedHashMap(set.coverBefore)
         if (millis == null) cover.remove(dimension) else cover[dimension] = millis
-        Config.servers = Config.servers.map { if (it === server) Config.Server(it.addresses, it.url, it.maps, it.off, cover) else it }
+        Config.servers = Config.servers.map { if (it === server) it.with(world, Config.Server(set.addresses, set.url, set.maps, set.off, cover)) else it }
         Config.save()
         Session.settingsChanged(address)
         return if (millis == null) Ui.text("skysmapexposer.season.none_for_dimension", name)

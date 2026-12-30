@@ -7,6 +7,7 @@ import com.skystormer.skysmapexposer.ChatButton
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.MapExposerClient
 import com.skystormer.skysmapexposer.MapMods
+import com.skystormer.skysmapexposer.ServerRecords
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.background
 import com.skystormer.skysmapexposer.backups.Backups.Origin
@@ -73,6 +74,12 @@ class BobbyCopies(
     }
 
     companion object {
+        /** [keep]s chunk ([x], [z]) of the store in folder [store], counted with the other copies made while you play. A working thread. */
+        fun keepLive(dimension: String, server: String, store: Path?, x: Int, z: Int, saved: CompoundTag): Boolean {
+            val live = LiveCopies.of(LiveCopies.owner() ?: return false) ?: return false
+            return BobbyCopies(dimension, server, store, live::take) { live.batchForBobby(dimension, store) }.keep(x, z, saved)
+        }
+
         const val FILE = "bobby-chunks.bin"
 
         /** What it is called in the list of copies. */
@@ -143,6 +150,7 @@ class BobbyCopies(
             if (MapExposerClient.dimensionOf(level) != origin.dimensionId) return no(Ui.text("skysmapexposer.backup.bobby_go_there", name))
             val ofWorld = isOfWorld(origin, batch, BobbyTarget.folderNow(level))
             if (ofWorld == false) return no(Ui.text("skysmapexposer.backup.bobby_other_world"))
+            val records = ServerRecords.current ?: return
             BackupLimit.hold(batch)
             background("SkysMapExposer Bobby copies") {
                 try {
@@ -153,7 +161,7 @@ class BobbyCopies(
                                 .append(ChatButton.of(Ui.text("skysmapexposer.backup.restore_button"), "/mapexposer restore \"${batch.fileName}\" confirm", Ui.text("skysmapexposer.backup.puts_back_now", batch.fileName))),
                         )
                     } else {
-                        Ui.tell(Ui.plural("skysmapexposer.backup.bobby_done", BobbyPutBack.putBack(level, chunks)))
+                        Ui.tell(Ui.plural("skysmapexposer.backup.bobby_done", BobbyPutBack.putBack(level, chunks, records.bobbySyncIndex)))
                     }
                 } catch (e: Throwable) {
                     Log.error("Could not put Bobby's chunks in $batch back", e)
