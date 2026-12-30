@@ -53,7 +53,7 @@ class FindPanel(screen: Screen) : SearchPanel(
     private fun sets(): List<String> = dimension()?.let(MarkerFilter::setsIn).orEmpty()
 
     override val searchRow = 1
-    override val listTop = ROW * 5 + 1
+    override val headRows = 5
     /** None while folded: it is asked for every frame, and finding what matches is work. */
     override fun itemCount() = if (!open) 0 else if (showSets) sets().size else found().size
 
@@ -93,7 +93,7 @@ class FindPanel(screen: Screen) : SearchPanel(
     private fun dyeAt(lx: Double): Dye? = if (lx < PAD) null else Dye.entries.getOrNull(((lx - PAD) / SWATCH).toInt())
 
     override fun naturalWidth(): Int =
-        maxOf(chipsWidth(kinds()), chipsWidth(more()), PAD * 2 + Dye.entries.size * SWATCH, 3 + font.width("- " + title()) + 8 + switchWidth(LIST) + PAD)
+        maxOf(chipsWidth(kinds()), chipsWidth(more()), PAD * 2 + Dye.entries.size * SWATCH, 3 + widthOf("- " + title()) + 8 + switchWidth(LIST) + PAD)
 
     override val clearable get() = rules.active
 
@@ -115,26 +115,27 @@ class FindPanel(screen: Screen) : SearchPanel(
 
         val overHeader = onRow(0, lx, ly)
         val overList = overHeader && mx >= listLeft
-        if (overHeader && !overList) graphics.fill(0, 0, listLeft - 1, ROW, HOVER)
-        graphics.text(font, (if (open) "- " else "+ ") + title(), 3, 2, if (rules.active) FILTERED else WHITE, false)
+        if (overHeader && !overList) graphics.fill(0, 0, listLeft - 1, row, HOVER)
+        graphics.text(font, (if (open) "- " else "+ ") + title(), 3, textTop, if (rules.active) FILTERED else WHITE, false)
         button(graphics, LIST, listLeft, 0, true, overList)
         if (overList) tip = Ui.text("skysmapexposer.find.list_tip") else if (overHeader) tip = Ui.text("skysmapexposer.find.title_tip")
         if (!open) return finish(graphics, tip, mouseX, mouseY, idle)
 
         if (drawSearch(graphics, lx, ly, partialTick)) tip = Ui.text("skysmapexposer.find.clear_tip")
-        for ((row, chips) in listOf(2 to kinds(), 4 to more())) drawChips(graphics, chips, row, lx, ly)?.let { tip = it.fullTip }
+        for ((at, chips) in listOf(2 to kinds(), 4 to more())) drawChips(graphics, chips, at, lx, ly)?.let { tip = it.fullTip }
 
         val overDye = if (onRow(3, lx, ly)) dyeAt(mx) else null
+        val dyeTop = row * 3 + textTop
         for (dye in Dye.entries) {
             val left = PAD + dye.ordinal * SWATCH
             val picked = dye in rules.dyes
-            if (picked || dye == overDye) graphics.fill(left, ROW * 3 + 1, left + 9, ROW * 3 + 10, if (picked) WHITE else 0x80FFFFFF.toInt())
-            graphics.fill(left + 1, ROW * 3 + 2, left + 8, ROW * 3 + 9, dye.rgb or OPAQUE)
+            if (picked || dye == overDye) graphics.fill(left, dyeTop - 1, left + 9, dyeTop + 8, if (picked) WHITE else 0x80FFFFFF.toInt())
+            graphics.fill(left + 1, dyeTop, left + 8, dyeTop + 7, dye.rgb or OPAQUE)
         }
         if (overDye != null) tip = Ui.text("skysmapexposer.find.colour_tip", overDye.label) + onOrOff(overDye in rules.dyes)
 
-        val row = if (idle) rowUnder(lx, ly) else -1
-        tip = (if (showSets) drawSets(graphics, row) else drawFound(graphics, row)) ?: tip
+        val hovered = if (idle) rowUnder(lx, ly) else -1
+        tip = (if (showSets) drawSets(graphics, hovered) else drawFound(graphics, hovered)) ?: tip
         finish(graphics, tip, mouseX, mouseY, idle)
     }
 
@@ -147,11 +148,11 @@ class FindPanel(screen: Screen) : SearchPanel(
         val you = dimension()?.let(MarkerFilter::you)
         val empty = { Ui.text(if (rules.active) "skysmapexposer.find.nothing_matches" else "skysmapexposer.find.nothing_here") }
         return drawList(graphics, found(), hovered, empty) { item, top ->
-            picture(graphics, item, 3, top + 1, 9)
+            picture(graphics, item, 3, top + textTop - 1, 9)
             val far = you?.let { Ui.number(MarkerFilter.distance(item, it).toInt()) + Ui.text("skysmapexposer.screen.metres_away") }.orEmpty()
             val right = baseWidth - 6 - font.width(far)
-            graphics.text(font, font.plainSubstrByWidth(item.name, right - 18), 14, top + 2, TEXT, false)
-            graphics.text(font, far, right, top + 2, OFF, false)
+            graphics.text(font, font.plainSubstrByWidth(item.name, right - 18), 14, top + textTop, TEXT, false)
+            graphics.text(font, far, right, top + textTop, OFF, false)
         }?.let { describe(it) + Ui.text("skysmapexposer.find.click_to_show") }
     }
 
@@ -164,7 +165,7 @@ class FindPanel(screen: Screen) : SearchPanel(
 
     override fun clickLocal(lx: Double, ly: Double): Click {
         search.isFocused = false
-        when ((ly / ROW).toInt()) {
+        when ((ly / row).toInt()) {
             0 -> {
                 if (lx < listLeft) return Click.MOVE
                 Ui.open(MarkerListScreen(screen))
