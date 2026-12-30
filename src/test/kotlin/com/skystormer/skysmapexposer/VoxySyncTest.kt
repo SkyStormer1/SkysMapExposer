@@ -859,4 +859,15 @@ class VoxySyncTest {
         // BlueMap is not known to have drawn any of it since.
         assertEquals(0L, SyncPolicy.downloadedFrom(planned, now) { 0L })
     }
+
+    @Test
+    fun `what is looked at while a copy is put back is out of date`(@TempDir folder: Path) {
+        val index = SyncIndex(folder, Runnable::run)
+        var during = -1
+        index.rewrite { during = index.rewrites }
+        assertEquals(0, during)
+        assertEquals(1, index.rewrites)
+        runCatching { index.rewrite { error("could not be written") } }
+        assertEquals(2, index.rewrites, "some of it may have been written")
+    }
 }

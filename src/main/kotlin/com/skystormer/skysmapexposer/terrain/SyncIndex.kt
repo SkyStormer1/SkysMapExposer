@@ -107,8 +107,12 @@ class SyncIndex(
     /** Has [write] change what the mod has other than by live sync, as putting a copy back does: what live sync made ready from before is then not written. */
     @Synchronized
     fun rewrite(write: () -> Unit) {
-        rewrites++
-        write()
+        try {
+            write()
+        } finally {
+            // Only now: whoever looks at the mod while this writes has the count from before, so what it saw is out of date.
+            rewrites++
+        }
     }
 
     /** Coordinate the final ingest with real chunk visits and sync ownership changes. */
