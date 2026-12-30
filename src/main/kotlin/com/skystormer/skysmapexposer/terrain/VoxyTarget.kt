@@ -182,10 +182,10 @@ internal class VoxyTarget private constructor(
 
         fun create(level: ClientLevel): Result<VoxyTarget> {
             if (!VoxyCommon.isAvailable() || VoxyCommon.getInstance() == null) {
-                return Result.failure(IllegalStateException(Ui.text("skysmapexposer.fill.switched_off_in_its")))
+                return FillTarget.cannot(Ui.text("skysmapexposer.fill.switched_off_in_its"))
             }
-            val world = WorldIdentifier.of(level) ?: return Result.failure(IllegalStateException(Ui.text("skysmapexposer.fill.has_no_world_open")))
-            FarStores.whyNot(FarStores.VOXY, level)?.let { return Result.failure(IllegalStateException(it)) }
+            val world = WorldIdentifier.of(level) ?: return FillTarget.cannot(Ui.text("skysmapexposer.fill.has_no_world_open"))
+            FarStores.whyNot(FarStores.VOXY, level)?.let { return FillTarget.cannot(it) }
             return Result.success(VoxyTarget(world, level.minY, level.height, level.dimensionType().hasSkyLight(), FarWorlds.idOf(level)))
         }
     }

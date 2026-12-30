@@ -158,11 +158,7 @@ internal class SyncedMod(sync: SyncTarget, warn: (String) -> Unit) {
 internal object SyncTargets {
     /** [mod], by its name in the settings, for [level]; or why it can't be kept up to date now. Client thread. */
     fun open(mod: String, session: Session, level: ClientLevel): Result<SyncTarget> = FillTarget.opening {
-        val made: Result<FillTarget> = when (mod) {
-            "Voxy" -> VoxyTarget.create(level)
-            "Bobby" -> BobbyTarget.create(level, PalettedContainerFactory.create(level.registryAccess()))
-            else -> DhTarget.live(level)
-        }
+        val made = if (mod == "Distant Horizons") DhTarget.live(level) else FillTarget.create(mod, level, PalettedContainerFactory.create(level.registryAccess()))
         made.map { checkNotNull(it.sync(session, MapExposerClient.dimensionOf(level))) }
     }
 }

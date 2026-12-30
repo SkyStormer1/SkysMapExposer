@@ -150,16 +150,12 @@ object SetupPrompt {
         val offer = visitFor(token)
         val found = offer?.found ?: return Ui.text("skysmapexposer.chat.setup_expired")
         if (Worlds.waiting) return Ui.text("skysmapexposer.common.which_world")
-        val previous = Config.servers
         val server = Config.Server(listOf(offer.address), found.url.toString(), found.maps, Config.Server.OFF_AT_FIRST)
         // Found from another world than the main one, it is that one's.
         val world = Worlds.here()
         if (world != offer.offeredIn) return Ui.text("skysmapexposer.chat.found_in_other_world")
-        Config.servers = previous + if (world == null) server else server.onlyFor(world)
-        if (!Config.trySave()) {
-            Config.servers = previous
-            return Ui.text("skysmapexposer.chat.setup_save_failed")
-        }
+        val linked = if (world == null) server else server.onlyFor(world)
+        if (!Config.saveServers(Config.servers + linked)) return Ui.text("skysmapexposer.chat.setup_save_failed")
         left()
         Session.start(offer.address)
         return Ui.text("skysmapexposer.chat.bluemap_linked", found.url.toString(), found.maps.size)
@@ -179,12 +175,7 @@ object SetupPrompt {
         }
         if (Minecraft.getInstance().hasSingleplayerServer()) return Ui.text("skysmapexposer.chat.there_no_set_up")
         val address = MapExposerClient.addressOf(Minecraft.getInstance()) ?: return Ui.text("skysmapexposer.chat.not_on_a_server")
-        val key = Config.normalise(address)
-        val added = Config.setupDeclined.add(key)
-        if (!Config.trySave()) {
-            if (added) Config.setupDeclined.remove(key)
-            return Ui.text("skysmapexposer.chat.setup_save_failed")
-        }
+        if (!Config.saveDeclined(Config.normalise(address))) return Ui.text("skysmapexposer.chat.setup_save_failed")
         left()
         return Ui.text("skysmapexposer.chat.no_more_set_up", address)
     }

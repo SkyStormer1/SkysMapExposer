@@ -153,7 +153,7 @@ internal class Land(val level: ClientLevel, val records: ServerRecords) {
         val notes = LinkedHashMap<String, String>()
         val now = mods.mapNotNull { mod ->
             before.firstOrNull { it.name == mod } ?: run {
-                val opened = broken[mod]?.let { Result.failure(IllegalStateException(it)) } ?: FillTarget.opening { create(mod) }
+                val opened = broken[mod]?.let { FillTarget.cannot(it) } ?: FillTarget.opening { create(mod) }
                 opened.onFailure { notes[mod] = it.said }.getOrNull()
             }
         }
@@ -169,14 +169,14 @@ internal class Land(val level: ClientLevel, val records: ServerRecords) {
         MapLand.NAME -> mapLand()
         "Voxy" -> VoxyTarget.create(level).map { VoxyLand(level, dimension, records, it) }
         // A server that runs DH itself sends it better land than this, and DH then takes each chunk only once.
-        else -> if (DhTarget.serverSendsTerrain()) Result.failure(IllegalStateException(Ui.text("skysmapexposer.serverdata.dh_server")))
+        else -> if (DhTarget.serverSendsTerrain()) FillTarget.cannot(Ui.text("skysmapexposer.serverdata.dh_server"))
         else DhTarget.create(level).map { DhLand(level, dimension, records, it, factory) }
     }
 
     /** Your map. In a dimension with a ceiling the chunks are kept for its layers, by the map they are for, so it has to be known. */
     private fun mapLand(): Result<LandTarget> {
         if (!level.dimensionType().hasCeiling()) return Result.success(MapLand(dimension, records))
-        val map = MapMods.adapter?.mappedFolder(dimension) ?: return Result.failure(IllegalStateException(Ui.text("skysmapexposer.serverdata.map_not_open")))
+        val map = MapMods.adapter?.mappedFolder(dimension) ?: return FillTarget.cannot(Ui.text("skysmapexposer.serverdata.map_not_open"))
         return Result.success(MapLand(dimension, records, LayerLand(dimension, ServerRecords.mapKey(map), records, SavedChunk(factory, level.minSectionY, level.sectionsCount))))
     }
 

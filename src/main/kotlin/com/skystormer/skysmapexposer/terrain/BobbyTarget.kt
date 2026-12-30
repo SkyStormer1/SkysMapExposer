@@ -167,10 +167,10 @@ internal class BobbyTarget private constructor(
 
         fun create(level: ClientLevel, factory: PalettedContainerFactory): Result<BobbyTarget> {
             val manager = (level.chunkSource as? ClientChunkCacheExt)?.bobby_getFakeChunkManager()
-                ?: return Result.failure(IllegalStateException(Ui.text("skysmapexposer.fill.not_active_in_this")))
+                ?: return FillTarget.cannot(Ui.text("skysmapexposer.fill.not_active_in_this"))
             val storage = manager.storage
-                ?: return Result.failure(IllegalStateException(Ui.text("skysmapexposer.fill.its_dynamic_multi_world")))
-            FarStores.whyNot(FarStores.BOBBY, level)?.let { return Result.failure(IllegalStateException(it)) }
+                ?: return FillTarget.cannot(Ui.text("skysmapexposer.fill.its_dynamic_multi_world"))
+            FarStores.whyNot(FarStores.BOBBY, level)?.let { return FillTarget.cannot(it) }
             return Result.success(BobbyTarget(level, manager, storage, factory))
         }
 

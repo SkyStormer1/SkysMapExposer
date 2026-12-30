@@ -11,6 +11,7 @@ import com.skystormer.skysmapexposer.terrain.BuiltChunk
 import com.skystormer.skysmapexposer.terrain.TransferTracker
 import com.skystormer.skysmapexposer.terrain.SurfaceColumnMath
 import com.skystormer.skysmapexposer.terrain.VoxyInLine
+import com.skystormer.skysmapexposer.terrain.SyncChunk
 import com.skystormer.skysmapexposer.terrain.SyncIndex
 import com.skystormer.skysmapexposer.terrain.SyncPolicy
 import com.skystormer.skysmapexposer.terrain.orderSurfacePiecesByTile
@@ -831,5 +832,31 @@ class VoxySyncTest {
         nowNs += 40_000_000L
         assertEquals("second", cached.get())
         assertEquals(3, calls)
+    }
+
+    @Test
+    fun `ground counts as new as your visit, or as what the server sent and what BlueMap can be behind`() {
+        val grace = SyncPolicy.UNDATED_GRACE_MS
+        assertEquals(0L, SyncPolicy.seenOrSent(0L, 0L))
+        assertEquals(5_000L, SyncPolicy.seenOrSent(5_000L, 0L))
+        assertEquals(1_000L + grace, SyncPolicy.seenOrSent(5_000L, 1_000L))
+        assertEquals(2 * grace, SyncPolicy.seenOrSent(2 * grace, 1_000L))
+    }
+
+    @Test
+    fun `only ground you explored that is due asks for tiles downloaded since`() {
+        val grace = SyncPolicy.UNDATED_GRACE_MS
+        val now = 10 * grace
+        fun chunk(x: Int, action: SyncPolicy.ChunkAction, seen: Long) = SyncChunk(ChunkPos(x, 0), action, 0, seen)
+        val newer = SyncPolicy.ChunkAction.REPLACE_IF_TILE_NEWER
+        assertEquals(0L, SyncPolicy.downloadedFrom(emptyList(), now) { now })
+        val planned = listOf(
+            chunk(0, newer, grace), chunk(1, newer, 2 * grace),
+            // Land not explored, land never seen, and land seen too short a time ago.
+            chunk(2, SyncPolicy.ChunkAction.FILL_EMPTY, 5 * grace), chunk(3, newer, 0L), chunk(4, newer, now - 1),
+        )
+        assertEquals(3 * grace, SyncPolicy.downloadedFrom(planned, now) { now })
+        // BlueMap is not known to have drawn any of it since.
+        assertEquals(0L, SyncPolicy.downloadedFrom(planned, now) { 0L })
     }
 }

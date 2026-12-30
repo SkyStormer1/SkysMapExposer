@@ -683,6 +683,19 @@ object Config {
         }
     }
 
+    /** Uses [now] as the servers from here on, if that can be saved; else they stay as they were. Whether it was saved. */
+    internal fun saveServers(now: List<Server>): Boolean {
+        val previous = servers
+        servers = now
+        return trySave().also { if (!it) servers = previous }
+    }
+
+    /** No more offers to set up [key], a server or one of its worlds, if that can be saved. Whether it was. */
+    internal fun saveDeclined(key: String): Boolean {
+        val added = setupDeclined.add(key)
+        return trySave().also { if (!it && added) setupDeclined.remove(key) }
+    }
+
     /** Everything [save] writes. */
     internal fun toJson(): JsonObject {
         val json = JsonObject()

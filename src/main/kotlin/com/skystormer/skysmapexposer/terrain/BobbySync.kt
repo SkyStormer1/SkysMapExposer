@@ -58,8 +58,7 @@ internal class BobbySync(
         // What the server sends takes the record away, so where there is one it is older.
         if (synced > 0) return seen
         val sent = synchronized(served) { served[pos] } ?: note(pos, bobby.saved(listOf(pos)).single())
-        // BlueMap can be that far behind, so only what it draws later is surely newer than the server's copy.
-        return maxOf(seen, if (sent == 0L) 0L else sent + SyncPolicy.UNDATED_GRACE_MS)
+        return SyncPolicy.seenOrSent(seen, sent)
     }
 
     override fun mayHoldReal(pos: ChunkPos, synced: Int): Boolean = looked(listOf(pos)).single().held.origin.let { it != Origin.NOTHING && it != Origin.BLUEMAP }

@@ -98,6 +98,16 @@ internal interface FillTarget {
             Result.failure(e)
         }
 
+        /** Opens [mod], by its name in the settings, in [level]; or why that can't be done now. Call within [opening], on the client thread. */
+        fun create(mod: String, level: ClientLevel, factory: PalettedContainerFactory): Result<FillTarget> = when (mod) {
+            "Bobby" -> BobbyTarget.create(level, factory)
+            "Voxy" -> VoxyTarget.create(level)
+            else -> DhTarget.create(level)
+        }
+
+        /** The answer for a mod that can't be opened, with [why] for the player. */
+        internal fun <T> cannot(why: String): Result<T> = Result.failure(IllegalStateException(why))
+
         /**
          * The targets ready in [level] right now, with a note for each installed one that is not.
          * Call on the client thread. Each mod is asked itself whether it already has a chunk.
@@ -105,10 +115,7 @@ internal interface FillTarget {
         fun ready(level: ClientLevel, factory: PalettedContainerFactory): Pair<List<FillTarget>, List<String>> {
             val targets = ArrayList<FillTarget>()
             val notes = ArrayList<String>()
-            val chosen = chosen()
-            if ("Bobby" in chosen) opening { BobbyTarget.create(level, factory) }.fold({ targets += it }, { notes += "Bobby: ${it.message}" })
-            if ("Voxy" in chosen) opening { VoxyTarget.create(level) }.fold({ targets += it }, { notes += "Voxy: ${it.message}" })
-            if ("Distant Horizons" in chosen) opening { DhTarget.create(level) }.fold({ targets += it }, { notes += "Distant Horizons: ${it.message}" })
+            for (mod in chosen()) opening { create(mod, level, factory) }.fold({ targets += it }, { notes += "$mod: ${it.message}" })
             return targets to notes
         }
     }

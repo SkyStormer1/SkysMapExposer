@@ -141,12 +141,7 @@ internal object LiveSyncSurface {
             SyncPolicy.ifModifiedSinceHeader(planned.minOfOrNull { it.seenMs } ?: 0L, job.blueMap.serverClockOffsetMs)
         } else null
 
-        // For ground you explored, no tile kept from before you had been gone long enough.
-        val downloadedFrom = planned.maxOfOrNull {
-            if (it.action == SyncPolicy.ChunkAction.REPLACE_IF_TILE_NEWER && it.seenMs > 0L && SyncPolicy.isNewer(it.seenMs, 0L, changedAfter(it.pos), nowMs)) {
-                it.seenMs + SyncPolicy.UNDATED_GRACE_MS
-            } else 0L
-        } ?: 0L
+        val downloadedFrom = SyncPolicy.downloadedFrom(planned, nowMs) { changedAfter(it) }
         fun fetchRecent(x: Int, z: Int, since: String?): FetchResult<DecodedSurface> {
             val reply = fetchTile(x, z, forceNetwork, since)
             return if (reply is FetchResult.Hit && reply.value.fetchedAt < downloadedFrom) fetchTile(x, z, true, null) else reply

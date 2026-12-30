@@ -412,6 +412,19 @@ object SyncPolicy {
         tileModifiedMs > visitSeenMs + SELF_VOXEL_GRACE_MS ||
             changedAfterMs > 0L && visitSeenMs <= changedAfterMs && nowMs >= visitSeenMs + UNDATED_GRACE_MS
 
+    /**
+     * How new a far terrain mod's own ground is: when you had it loaded ([seenMs]) or the server sent it ([sentMs]), 0 for never.
+     * BlueMap can be [UNDATED_GRACE_MS] behind, so only what it draws later than that is surely newer than the server's copy.
+     */
+    fun seenOrSent(seenMs: Long, sentMs: Long): Long = maxOf(seenMs, if (sentMs == 0L) 0L else sentMs + UNDATED_GRACE_MS)
+
+    /** For ground you explored: a tile kept from before this is downloaded again, as you had not been gone long enough then. 0 if any will do. */
+    internal fun downloadedFrom(planned: List<SyncChunk>, nowMs: Long, changedAfter: (ChunkPos) -> Long): Long = planned.maxOfOrNull {
+        if (it.action == ChunkAction.REPLACE_IF_TILE_NEWER && it.seenMs > 0L && isNewer(it.seenMs, 0L, changedAfter(it.pos), nowMs)) {
+            it.seenMs + UNDATED_GRACE_MS
+        } else 0L
+    } ?: 0L
+
     /** When a tile without a date is worth another look, as only [UNDATED_GRACE_MS] speaks against it now; 0 if it is not. */
     fun lookAgainAt(visitSeenMs: Long, changedAfterMs: Long, nowMs: Long): Long =
         if (visitSeenMs in 1L..changedAfterMs && nowMs < visitSeenMs + UNDATED_GRACE_MS) visitSeenMs + UNDATED_GRACE_MS else 0L

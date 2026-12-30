@@ -242,4 +242,28 @@ class ConfigFileTest {
         assertEquals(Config.BackUp.ALL, Config.backUpBefore)
         assertEquals(true, Config.takeLoadProblem() != null)
     }
+
+    @Test
+    fun `servers and declined offers stay as they were when they can't be saved`(@TempDir folder: Path) {
+        // Can't be read, and its name is too long for a copy beside it: nothing is saved then.
+        val file = folder.resolve("a".repeat(240) + ".json")
+        Files.writeString(file, "{ not settings")
+        Config.load(file)
+        assertEquals(false, Config.trySave())
+
+        val servers = Config.servers
+        val new = Config.Server(listOf("play.example.com"), "http://map.example.com/", emptyMap(), emptySet())
+        assertEquals(false, Config.saveServers(servers + new))
+        assertEquals(servers, Config.servers)
+
+        val declined = Config.setupDeclined.toSet()
+        assertEquals(false, Config.saveDeclined("play.example.com"))
+        assertEquals(declined, Config.setupDeclined.toSet())
+
+        // One declined before stays declined.
+        Config.setupDeclined.add("old.example.com")
+        assertEquals(false, Config.saveDeclined("old.example.com"))
+        assertEquals(true, "old.example.com" in Config.setupDeclined)
+        Config.setupDeclined.remove("old.example.com")
+    }
 }

@@ -80,13 +80,8 @@ object WorldPrompt {
         val server = Config.serverFor(said.address)
         val world = said.world
         if (server == null || world == null || !isUnset(server, world)) return Ui.text("skysmapexposer.chat.setup_expired")
-        val previous = Config.servers
         val same = Config.Server(emptyList(), server.url, server.maps, server.off, server.coverBefore)
-        Config.servers = previous.map { if (it === server) server.with(world, same) else it }
-        if (!Config.trySave()) {
-            Config.servers = previous
-            return Ui.text("skysmapexposer.chat.setup_save_failed")
-        }
+        if (!Config.saveServers(Config.servers.map { if (it === server) server.with(world, same) else it })) return Ui.text("skysmapexposer.chat.setup_save_failed")
         line = null
         Session.settingsChanged(said.address)
         return Ui.text("skysmapexposer.chat.world_same_done")
@@ -95,12 +90,7 @@ object WorldPrompt {
     /** `/mapexposer setup notworld`: no more line for this world. */
     fun decline(token: String): String {
         val said = lineFor(token) ?: return Ui.text("skysmapexposer.chat.setup_expired")
-        val key = keyOf(said.address, said.world)
-        Config.setupDeclined.add(key)
-        if (!Config.trySave()) {
-            Config.setupDeclined.remove(key)
-            return Ui.text("skysmapexposer.chat.setup_save_failed")
-        }
+        if (!Config.saveDeclined(keyOf(said.address, said.world))) return Ui.text("skysmapexposer.chat.setup_save_failed")
         line = null
         return Ui.text("skysmapexposer.chat.not_this_world_done")
     }

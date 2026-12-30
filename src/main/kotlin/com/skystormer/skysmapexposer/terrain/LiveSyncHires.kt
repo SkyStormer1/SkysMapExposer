@@ -95,12 +95,7 @@ internal object LiveSyncHires {
         beforeFetch()
         var settled = !skipped
         var failed = false
-        // For ground you explored, no tile kept from before you had been gone long enough.
-        val downloadedFrom = planned.maxOf {
-            if (it.action == SyncPolicy.ChunkAction.REPLACE_IF_TILE_NEWER && it.seenMs > 0L && SyncPolicy.isNewer(it.seenMs, 0L, changedAfter(it.pos), nowMs)) {
-                it.seenMs + SyncPolicy.UNDATED_GRACE_MS
-            } else 0L
-        }
+        val downloadedFrom = SyncPolicy.downloadedFrom(planned, nowMs) { changedAfter(it) }
         fun fetchRecent(tx: Int, tz: Int, force: Boolean, since: String?): FetchResult<DecodedHires> {
             val reply = fetchTile(tx, tz, force, since)
             return if (reply is FetchResult.Hit && reply.value.fetchedAt < downloadedFrom) fetchTile(tx, tz, true, null) else reply

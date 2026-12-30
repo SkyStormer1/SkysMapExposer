@@ -162,8 +162,10 @@ internal class DhTarget private constructor(
     internal fun hashOfPrepared(prepared: Any): Int? = (prepared as Prepared).hash
 
     /** Gives DH the server's chunk. Not noted as BlueMap's, so live sync never writes over it. */
-    internal fun giveSent(prepared: Any) {
-        val result = DhApi.Delayed.terrainRepo.overwriteChunkDataAsync(wrapper, arrayOf<Any>((prepared as Prepared).chunk, level))
+    internal fun giveSent(prepared: Any) = give(prepared as Prepared)
+
+    private fun give(chunk: Prepared) {
+        val result = DhApi.Delayed.terrainRepo.overwriteChunkDataAsync(wrapper, arrayOf<Any>(chunk.chunk, level))
         if (!result.success) throw IllegalStateException(result.message)
     }
 
@@ -225,8 +227,7 @@ internal class DhTarget private constructor(
     override fun accept(chunk: BuiltChunk, prepared: Any?) {
         prepared as Prepared
         val before = prepared.before?.takeIf { isNoted(chunk.pos) }
-        val result = DhApi.Delayed.terrainRepo.overwriteChunkDataAsync(wrapper, arrayOf<Any>(prepared.chunk, level))
-        if (!result.success) throw IllegalStateException(result.message)
+        give(prepared)
         if (prepared.hash != null && before != null) session?.dhGround?.gave(dimension, chunk.pos.x(), chunk.pos.z(), prepared.hash, before)
     }
 
@@ -293,7 +294,7 @@ internal class DhTarget private constructor(
 
         /** For live sync: only while DH says whose its ground is. */
         fun live(level: ClientLevel): Result<DhTarget> =
-            whyNotKept()?.let { Result.failure(IllegalStateException(it)) } ?: create(level)
+            whyNotKept()?.let { FillTarget.cannot(it) } ?: create(level)
 
         private fun wrapperOf(level: ClientLevel): IDhApiLevelWrapper? = DhApi.Delayed.worldProxy.allLoadedLevelWrappers.firstOrNull { it.wrappedMcObject === level }
 
@@ -303,9 +304,9 @@ internal class DhTarget private constructor(
 
         fun create(level: ClientLevel): Result<DhTarget> {
             val proxy = DhApi.Delayed.worldProxy
-            if (proxy == null || !proxy.worldLoaded()) return Result.failure(IllegalStateException(Ui.text("skysmapexposer.fill.has_no_world_loaded")))
-            val wrapper = wrapperOf(level) ?: return Result.failure(IllegalStateException(Ui.text("skysmapexposer.fill.has_not_loaded_this")))
-            FarStores.whyNot(FarStores.DH, level)?.let { return Result.failure(IllegalStateException(it)) }
+            if (proxy == null || !proxy.worldLoaded()) return FillTarget.cannot(Ui.text("skysmapexposer.fill.has_no_world_loaded"))
+            val wrapper = wrapperOf(level) ?: return FillTarget.cannot(Ui.text("skysmapexposer.fill.has_not_loaded_this"))
+            FarStores.whyNot(FarStores.DH, level)?.let { return FillTarget.cannot(it) }
             return Result.success(DhTarget(level, wrapper))
         }
     }

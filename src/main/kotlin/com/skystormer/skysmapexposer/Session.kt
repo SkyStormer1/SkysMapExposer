@@ -76,9 +76,7 @@ class Session private constructor(server: Config.Server, val records: ServerReco
 
     /** How new Voxy's own ground is at the chunk: when you had it loaded or the server sent it, or 0. */
     fun seenInVoxyMillis(dimension: String, chunkX: Int, chunkZ: Int): Long {
-        val sent = servedGround.lastSeenMillis(dimension, chunkX, chunkZ)
-        // BlueMap can be that far behind, so only what it draws later is surely newer than the server's copy.
-        return maxOf(visits.lastSeenMillis(dimension, chunkX, chunkZ), if (sent == 0L) 0L else sent + SyncPolicy.UNDATED_GRACE_MS)
+        return SyncPolicy.seenOrSent(visits.lastSeenMillis(dimension, chunkX, chunkZ), servedGround.lastSeenMillis(dimension, chunkX, chunkZ))
     }
 
     /** Whether Voxy may hold ground you saw yourself at the chunk, given its sync record [synced] ([seenByYou]). */

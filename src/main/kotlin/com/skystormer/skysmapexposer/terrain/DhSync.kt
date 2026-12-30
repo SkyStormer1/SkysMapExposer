@@ -41,9 +41,7 @@ internal class DhSync(private val session: Session, private val dimension: Strin
         else abs(session.records.dhServed.lastSeen(dimension, pos.x(), pos.z()).toLong()) * 1000L
 
     override fun seenMillis(pos: ChunkPos, synced: Int): Long {
-        val sent = sentAt(pos)
-        // BlueMap can be that far behind, so only what it draws later is surely newer than the server's copy.
-        return maxOf(session.visits.lastSeenMillis(dimension, pos.x(), pos.z()), if (sent == 0L) 0L else sent + SyncPolicy.UNDATED_GRACE_MS)
+        return SyncPolicy.seenOrSent(session.visits.lastSeenMillis(dimension, pos.x(), pos.z()), sentAt(pos))
     }
 
     override fun mayHoldReal(pos: ChunkPos, synced: Int): Boolean {
