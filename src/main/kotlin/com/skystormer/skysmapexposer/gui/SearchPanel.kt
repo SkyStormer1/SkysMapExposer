@@ -40,6 +40,17 @@ abstract class SearchPanel(screen: Screen, id: String, title: String, val search
 
     protected val font get() = Minecraft.getInstance().font
 
+    /** How wide the labels are that were drawn before: they are asked for every frame. Made anew with the screen, so for each language and font. */
+    private val widths = HashMap<String, Int>()
+    private val rowsOfChips = PanelFit.Rows(PAD)
+
+    /** [font]'s width of [label], measured once. */
+    protected fun widthOf(label: String): Int {
+        // Few, but for the counts in a title, which change with the filter.
+        if (widths.size > MOST_WIDTHS) widths.clear()
+        return widths.getOrPut(label) { font.width(label) }
+    }
+
     // Kept as a share of the room the screen leaves (as well as in GUI units, for older
     // versions), so the panel stays in the same place on screen at every GUI scale. A place
     // saved only in GUI units (an older version) is taken as it is at the scale in use now.
@@ -85,7 +96,10 @@ abstract class SearchPanel(screen: Screen, id: String, title: String, val search
 
     private val clearLeft get() = baseWidth - PAD - switchWidth(CLEAR)
 
-    /** How wide the search box is, unscaled. */
+    /** Where text goes in a row, from its top. */
+    protected val textTop get() = PanelFit.textTop(row)
+
+    /** How wide the search box is, in the text's units. */
     private fun searchWidth() = baseWidth - 6 - (if (clearable) switchWidth(CLEAR) + PAD else 0)
 
     /** Whether [lx] on the search box's row is on Clear. The rest of the row is the box's, which the mouse reaches directly. */
@@ -115,9 +129,9 @@ abstract class SearchPanel(screen: Screen, id: String, title: String, val search
         if (!open && search.isFocused) search.isFocused = false
         // Where the box is on screen, for the mouse: its row up to whatever is beside it. It is drawn by the panel.
         search.x = x + (3 * scale).toInt()
-        search.y = y + (ROW * searchRow * scale).toInt()
+        search.y = y + (row * searchRow * scale).toInt()
         search.width = (searchWidth() * scale).toInt()
-        search.height = (ROW * scale).toInt()
+        search.height = (row * scale).toInt()
     }
 
     fun scroll(amount: Double) {
@@ -127,17 +141,17 @@ abstract class SearchPanel(screen: Screen, id: String, title: String, val search
 
     /** The search box, and Clear beside it while there is something to; whether the mouse is on Clear. */
     protected fun drawSearch(graphics: GuiGraphicsExtractor, lx: Int, ly: Int, partialTick: Float): Boolean {
-        val top = ROW * searchRow
-        graphics.fill(2, top + 1, baseWidth - 2, top + ROW, 0x40000000)
-        search.drawAt(graphics, 3, top + 2, searchWidth(), lx, ly, partialTick)
+        val top = row * searchRow
+        graphics.fill(2, top + 1, baseWidth - 2, top + row, 0x40000000)
+        search.drawAt(graphics, 3, top + textTop, searchWidth(), row, lx, ly, partialTick)
         if (!clearable) return false
         val over = onRow(searchRow, lx, ly) && onClear(lx.toDouble())
         button(graphics, CLEAR, clearLeft, top, false, over, lit = true)
         return over
     }
 
-    /** Whether ([lx], [ly]) is on [row] of the panel, the title being 0. */
-    protected fun onRow(row: Int, lx: Int, ly: Int) = lx in 0 until baseWidth && ly in ROW * row until ROW * (row + 1)
+    /** Whether ([lx], [ly]) is on row [at] of the panel, the title being 0. */
+    protected fun onRow(at: Int, lx: Int, ly: Int) = lx in 0 until baseWidth && ly in row * at until row * (at + 1)
 
     // ---- rows of small buttons ----
 
@@ -150,50 +164,41 @@ abstract class SearchPanel(screen: Screen, id: String, title: String, val search
         val fullTip: String get() = tip + if (!toggles) "" else onOrOff(on)
     }
 
-    protected fun chipsWidth(chips: List<Chip>) = chips.sumOf { switchWidth(it.label) + PAD } + PAD
+    protected fun chipsWidth(chips: List<Chip>) = PanelFit.acrossLeast(chips.map { switchWidth(it.label) }, PAD)
+
+    /** Where each of [chips] is: as wide as its text needs, and an even share of what the panel has to spare. */
+    private fun boxes(chips: List<Chip>) = rowsOfChips.across(chips.map { switchWidth(it.label) }, baseWidth)
 
     /** Which of [chips] [lx] is on, or null. */
-    protected fun chipAt(chips: List<Chip>, lx: Double): Chip? {
-        var left = PAD
-        for (chip in chips) {
-            val w = switchWidth(chip.label)
-            if (lx >= left && lx < left + w) return chip
-            left += w + PAD
-        }
-        return null
-    }
+    protected fun chipAt(chips: List<Chip>, lx: Double): Chip? = chips.getOrNull(boxes(chips).indexOfFirst { lx in it })
 
-    /** Draws [chips] on [row] of the panel; the one under the mouse, or null. */
-    protected fun drawChips(graphics: GuiGraphicsExtractor, chips: List<Chip>, row: Int, lx: Int, ly: Int): Chip? {
-        val over = if (onRow(row, lx, ly)) chipAt(chips, lx.toDouble()) else null
-        var left = PAD
-        for (chip in chips) {
-            button(graphics, chip.label, left, ROW * row, chip.on, chip === over, chip.lit)
-            left += switchWidth(chip.label) + PAD
-        }
+    /** Draws [chips] on row [at] of the panel; the one under the mouse, or null. */
+    protected fun drawChips(graphics: GuiGraphicsExtractor, chips: List<Chip>, at: Int, lx: Int, ly: Int): Chip? {
+        val over = if (onRow(at, lx, ly)) chipAt(chips, lx.toDouble()) else null
+        chips.zip(boxes(chips)) { chip, box -> button(graphics, chip.label, box.left, row * at, chip.on, chip === over, chip.lit, box.width) }
         return over
     }
 
     // ---- the list ----
 
     /** Which row of the list the mouse is on, or -1. */
-    protected fun rowUnder(lx: Int, ly: Int): Int = if (lx in 0 until baseWidth && ly >= listTop) (ly - listTop) / ROW else -1
+    protected fun rowUnder(lx: Int, ly: Int): Int = if (lx in 0 until baseWidth && ly >= listTop) (ly - listTop) / row else -1
 
     /** Which of the listed [items] a click at [ly] is on, or null. */
     protected fun <T> clicked(items: List<T>, ly: Double): T? {
-        val row = ((ly - listTop) / ROW).toInt()
-        return if (row in 0 until shownRows) items.getOrNull(row + scrollOffset) else null
+        val at = ((ly - listTop) / row).toInt()
+        return if (at in 0 until shownRows) items.getOrNull(at + scrollOffset) else null
     }
 
     /** Draws the rows of [items] on show, each by [draw] at its top, or [empty] if there are none; the one on row [hovered], or null. */
     protected fun <T : Any> drawList(graphics: GuiGraphicsExtractor, items: List<T>, hovered: Int, empty: () -> String, draw: (T, Int) -> Unit): T? {
-        if (items.isEmpty()) graphics.text(font, empty(), 3, listTop + 2, OFF, false)
+        if (items.isEmpty()) graphics.text(font, empty(), 3, listTop + textTop, OFF, false)
         var over: T? = null
         for (i in 0 until shownRows) {
             val item = items.getOrNull(i + scrollOffset) ?: break
-            val top = listTop + i * ROW
+            val top = listTop + i * row
             if (i == hovered) {
-                graphics.fill(0, top, baseWidth, top + ROW, HOVER)
+                graphics.fill(0, top, baseWidth, top + row, HOVER)
                 over = item
             }
             draw(item, top)
@@ -203,26 +208,31 @@ abstract class SearchPanel(screen: Screen, id: String, title: String, val search
 
     /** A row of the list that can be picked: its square, filled with [colour] once it is, and [name]. */
     protected fun drawPick(graphics: GuiGraphicsExtractor, top: Int, name: String, colour: Int?) {
-        if (colour != null) graphics.fill(3, top + 2, 10, top + 9, colour) else graphics.outline(3, top + 2, 7, 7, 0x80FFFFFF.toInt())
-        graphics.text(font, font.plainSubstrByWidth(name, baseWidth - 18), 14, top + 2, if (colour != null) WHITE else TEXT, false)
+        val at = top + textTop
+        if (colour != null) graphics.fill(3, at, 10, at + 7, colour) else graphics.outline(3, at, 7, 7, 0x80FFFFFF.toInt())
+        graphics.text(font, font.plainSubstrByWidth(name, baseWidth - 18), 14, at, if (colour != null) WHITE else TEXT, false)
     }
 
-    /** How wide a [button] saying [label] is. */
-    protected fun switchWidth(label: String) = font.width(label) + 4
+    /** The least a [button] saying [label] takes. */
+    protected fun switchWidth(label: String) = PanelFit.button(widthOf(label))
 
-    protected fun button(graphics: GuiGraphicsExtractor, label: String, left: Int, top: Int, on: Boolean, hovered: Boolean, lit: Boolean = on) {
+    /** A button [width] wide on the row at [top], with [label] in the middle of it. */
+    protected fun button(
+        graphics: GuiGraphicsExtractor, label: String, left: Int, top: Int, on: Boolean, hovered: Boolean, lit: Boolean = on, width: Int = switchWidth(label),
+    ) {
         val fill = when {
             on && hovered -> 0x80FFFFFF.toInt()
             on -> 0x60FFFFFF
             hovered -> 0x30FFFFFF
             else -> 0x20FFFFFF
         }
-        graphics.fill(left, top + 1, left + switchWidth(label), top + ROW - 1, fill)
-        graphics.text(font, label, left + 2, top + 2, if (lit) WHITE else OFF, false)
+        graphics.fill(left, top + 1, left + width, top + row - 1, fill)
+        graphics.text(font, label, left + PanelFit.textLeft(widthOf(label), width), top + textTop, if (lit) WHITE else OFF, false)
     }
 
     protected companion object {
         const val PAD = 2
+        private const val MOST_WIDTHS = 100
         const val BACKGROUND = 0x80000000.toInt()
         const val HOVER = 0x30FFFFFF
         const val WHITE = 0xFFFFFFFF.toInt()
@@ -262,13 +272,13 @@ class SearchBox(nameKey: String, hintKey: String) : EditBox(Minecraft.getInstanc
 
     override fun isMouseOver(mouseX: Double, mouseY: Double): Boolean = super.isMouseOver(mouseX, mouseY) && !covered(mouseX, mouseY)
 
-    /** Draws the box at the panel's own units, then puts back where it is on screen for the mouse. */
-    fun drawAt(graphics: GuiGraphicsExtractor, left: Int, top: Int, boxWidth: Int, mouseX: Int, mouseY: Int, partialTick: Float) {
+    /** Draws the box in the units of the panel's text, then puts back where it is on screen for the mouse. */
+    fun drawAt(graphics: GuiGraphicsExtractor, left: Int, top: Int, boxWidth: Int, boxHeight: Int, mouseX: Int, mouseY: Int, partialTick: Float) {
         val sx = x
         val sy = y
         val sw = width
         val sh = height
-        x = left; y = top; width = boxWidth; height = DockPanel.ROW
+        x = left; y = top; width = boxWidth; height = boxHeight
         drawing = true
         try {
             //? if >=26.4 {

@@ -33,8 +33,6 @@ import kotlin.reflect.KMutableProperty0
  */
 object MapBar {
 
-    private const val ROW = DockPanel.ROW
-
     /** The bar's id among the panels docked together ([DockPanel]). */
     const val ID = "skysmapexposer:bar"
 
@@ -56,7 +54,7 @@ object MapBar {
         private var biomes = Biomes(null, 0, emptyList())
 
         override val searchRow = 2
-        override val listTop = ROW * 3 + 1
+        override val headRows = 3
 
         /**
          * The biomes that belong to the dimension the map is showing, by the game's own tags, by
@@ -125,7 +123,7 @@ object MapBar {
         )
 
         override fun naturalWidth(): Int {
-            val header = 3 + font.width("- $TITLE") + 8 + switchWidth(REFRESH) + PAD + switchWidth(SET) + PAD
+            val header = 3 + widthOf("- $TITLE") + 8 + switchWidth(REFRESH) + PAD + switchWidth(SET) + PAD
             return maxOf(header, chipsWidth(switches()), 120)
         }
 
@@ -143,8 +141,8 @@ object MapBar {
             val overHeader = onRow(0, lx, ly)
             val overSet = overHeader && mx >= setLeft
             val overRefresh = overHeader && !overSet && mx >= refreshLeft
-            if (overHeader && !overSet && !overRefresh) graphics.fill(0, 0, refreshLeft - 1, ROW, HOVER)
-            graphics.text(font, if (open) "- $TITLE" else "+ $TITLE", 3, 2, WHITE, false)
+            if (overHeader && !overSet && !overRefresh) graphics.fill(0, 0, refreshLeft - 1, row, HOVER)
+            graphics.text(font, if (open) "- $TITLE" else "+ $TITLE", 3, textTop, WHITE, false)
             // Greyed out while it cools down.
             button(graphics, REFRESH, refreshLeft, 0, Session.current != null && MapRefresh.secondsLeft() == 0, overRefresh)
             button(graphics, SET, setLeft, 0, true, overSet)
@@ -167,7 +165,7 @@ object MapBar {
 
         override fun clickLocal(lx: Double, ly: Double): Click {
             when {
-                ly < ROW -> if (lx >= setLeft) {
+                ly < row -> if (lx >= setLeft) {
                     Ui.open(SettingsScreen.create(screen))
                     return Click.DONE
                 } else if (lx >= refreshLeft) {
@@ -178,8 +176,8 @@ object MapBar {
                     // The title: a drag moves the bar, a click without one folds it (on release).
                     return Click.MOVE
                 }
-                ly < ROW * 2 -> chipAt(switches(), lx)?.press?.invoke()
-                ly < ROW * 3 -> if (onClear(lx)) BiomePicks.clear()
+                ly < row * 2 -> chipAt(switches(), lx)?.press?.invoke()
+                ly < row * 3 -> if (onClear(lx)) BiomePicks.clear()
                 else -> clicked(listed(), ly)?.let { BiomePicks.toggle(it.first) }
             }
             search.isFocused = false

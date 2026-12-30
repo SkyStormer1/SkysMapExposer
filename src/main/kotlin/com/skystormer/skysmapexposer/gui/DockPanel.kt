@@ -28,6 +28,8 @@ import kotlin.math.roundToInt
  * - The bottom edge shows more or fewer lines, the right edge widens it, and the corner makes it
  *   bigger or smaller (down to half size), smoothly up to a limit; nothing is ever pushed past
  *   the edge of the screen. A panel with [fixedRows] is always as tall as its content.
+ * - Text is always drawn at a size that is sharp at the GUI scale in use, the nearest to the panel's:
+ *   rows and buttons take the rest of the room, and the panel is never too small for them ([PanelFit]).
  * - The list's scroll bar can be clicked and dragged, as well as scrolled with the wheel.
  * - The panel last clicked is in front, and only it hears the mouse where two overlap.
  *
@@ -62,9 +64,11 @@ abstract class DockPanel(protected val screen: Screen, private val id: String, t
     protected abstract fun save()
 
     protected abstract val background: Int
-    /** Where the list starts, in the panel's own unscaled units. */
-    protected abstract val listTop: Int
-    /** The width the content needs, unscaled. */
+    /** How many rows there are above the list, the title among them. */
+    protected abstract val headRows: Int
+    /** Where the list starts, in the text's units. */
+    protected val listTop get() = headRows * row + 1
+    /** The least width the content needs, in the text's units. */
     protected abstract fun naturalWidth(): Int
     protected abstract fun itemCount(): Int
     /** The first line of the list shown. */
@@ -76,7 +80,7 @@ abstract class DockPanel(protected val screen: Screen, private val id: String, t
     protected open val fixedRows: Boolean get() = false
 
     /**
-     * Draws the content at the panel's unscaled units, origin at its corner. [lx], [ly] are the
+     * Draws the content in the text's units, origin at the panel's corner. [lx], [ly] are the
      * mouse there, far outside when it is elsewhere, covered or on a grip.
      */
     protected abstract fun drawLocal(graphics: GuiGraphicsExtractor, lx: Int, ly: Int, mouseX: Int, mouseY: Int, idle: Boolean, partialTick: Float)
@@ -103,7 +107,7 @@ abstract class DockPanel(protected val screen: Screen, private val id: String, t
     private var wantFront = false
     private var thumbGrab = 0.0
 
-    /** The panel's unscaled width and height, as last laid out. */
+    /** The panel's width and height in the text's units, as last laid out. */
     protected var baseWidth = 0
         private set
     protected var baseHeight = ROW
@@ -111,7 +115,13 @@ abstract class DockPanel(protected val screen: Screen, private val id: String, t
     /** How many lines of the list show. */
     protected var shownRows = 1
         private set
+    /** How big the panel is, as chosen with its corner: its stack has the same. */
+    private var size = 1f
+    /** How big its text is drawn, and all of the content with it: the sharp size nearest to [size]. */
     protected var scale = 1f
+        private set
+    /** How high a row is, in the text's units. */
+    protected var row = ROW
         private set
     protected val open get() = record.bool("open")
 
@@ -134,9 +144,9 @@ abstract class DockPanel(protected val screen: Screen, private val id: String, t
         // up again (as Xaero does whenever one of its menus opens).
         r["left"] = savedLeft((root()["width:$id"] as? Number)?.toInt()?.takeIf { it > 0 }
             ?: savedWidth.takeIf { it > 0 }
-            ?: ceil((naturalWidth() + savedExtra) * savedScale).toInt())
+            ?: widthAt(savedScale, naturalAt(savedScale), savedExtra))
         r["x"] = 0; r["y"] = 0; r["w"] = 0; r["h"] = 0
-        r["natural"] = naturalWidth()
+        r["natural"] = naturalAt(savedScale)
         r["fixed"] = ROW
         root()["panel:$id"] = r
         r
@@ -210,11 +220,27 @@ abstract class DockPanel(protected val screen: Screen, private val id: String, t
 
     /** [value] between [MIN_SCALE] and the limit, in steps fine enough that dragging the corner feels smooth. */
     private fun snapScale(value: Float): Float =
-        ((value / STEP).roundToInt() * STEP).coerceIn(MIN_SCALE, maxOf(1f, maxScale))
+        ((value / STEP).roundToInt() * STEP).coerceIn(minScale, maxOf(1f, maxScale))
 
-    private fun sharedNatural(stack: List<Map<String, Any>>) = stack.maxOf { if (it === record) naturalWidth() else it.int("natural") }
+    private val guiScale get() = Minecraft.getInstance().window.guiScale
+    private val minScale get() = PanelFit.smallest(MIN_SCALE, guiScale)
 
-    private fun fixedHeight() = if (open) listTop + 1 + GRIP else ROW
+    // What the stack's panels tell each other is at their shared size, not at that of this one's text: a
+    // panel from another mod may draw its text at another size, or be of a version that knows only the one.
+
+    /** The least width the content needs on a panel of [size], at that size. */
+    private fun naturalAt(size: Float): Int = ceil(naturalWidth() * PanelFit.textScale(size, guiScale) / size - 0.001f).toInt()
+
+    private fun sharedNatural(stack: List<Map<String, Any>>, size: Float = this.size) = stack.maxOf { if (it === record) naturalAt(size) else it.int("natural") }
+
+    private fun widthAt(size: Float, natural: Int, extra: Int): Int = ceil((natural + extra) * size).toInt()
+
+    /** How high the panel is at [size] with [rows] lines of its list, in GUI units; folded, only its title. */
+    private fun heightAt(size: Float, rows: Int): Int {
+        val text = PanelFit.textScale(size, guiScale)
+        val row = PanelFit.row(size, text)
+        return ceil((if (open) (headRows + rows) * row + 2 + GRIP else row) * text - 0.001f).toInt()
+    }
 
     private fun layout() {
         val r = record
@@ -222,9 +248,11 @@ abstract class DockPanel(protected val screen: Screen, private val id: String, t
         untangle()
         val stack = stack()
         val index = stack.indexOfFirst { it === r }
-        scale = snapScale(r.float("scale"))
-        baseWidth = sharedNatural(stack) + r.int("extra")
-        width = ceil(baseWidth * scale).toInt()
+        size = snapScale(r.float("scale"))
+        scale = PanelFit.textScale(size, guiScale)
+        row = PanelFit.row(size, scale)
+        width = widthAt(size, sharedNatural(stack), r.int("extra"))
+        baseWidth = PanelFit.units(width, scale)
         val belowHeight = stack.drop(index + 1).sumOf { it.int("h") }
         val snap = snapTo
         if (index > 0) {
@@ -238,18 +266,19 @@ abstract class DockPanel(protected val screen: Screen, private val id: String, t
             y = onto[0].int("y") + onto.sumOf { it.int("h") }
         } else {
             x = r.int("left").coerceIn(0, maxOf(0, screen.width - width))
-            y = r.int("top").coerceIn(0, maxOf(0, screen.height - ceil(ROW * scale).toInt() - belowHeight))
+            y = r.int("top").coerceIn(0, maxOf(0, screen.height - ceil(row * scale).toInt() - belowHeight))
         }
-        val room = floor(((screen.height - y - belowHeight) / scale - listTop - 1 - GRIP) / ROW).toInt()
+        val room = floor(((screen.height - y - belowHeight) / scale - listTop - 1 - GRIP) / row).toInt()
         shownRows = if (fixedRows) maxOf(1, itemCount()) else minOf(r.int("rows"), maxOf(1, itemCount()), maxOf(1, room)).coerceAtLeast(1)
-        baseHeight = if (open) listTop + shownRows * ROW + 1 + GRIP else ROW
-        height = ceil(baseHeight * scale).toInt()
+        baseHeight = if (open) listTop + shownRows * row + 1 + GRIP else row
+        height = heightAt(size, shownRows)
         // Docked, the place it would go back to is where it is, so it never jumps if the other
         // panel is missing for a frame.
         if (index > 0) { r["left"] = x; r["top"] = y }
         r["x"] = x; r["y"] = y; r["w"] = width; r["h"] = height
-        r["natural"] = naturalWidth()
-        r["fixed"] = fixedHeight()
+        r["natural"] = naturalAt(size)
+        r["fixed"] = ceil(heightAt(size, 0) / size).toInt()
+        r["row"] = row * scale / size
         r["items"] = itemCount()
         afterLayout()
     }
@@ -294,7 +323,7 @@ abstract class DockPanel(protected val screen: Screen, private val id: String, t
 
     private fun scrolls() = open && !fixedRows && itemCount() > shownRows
     private val trackLeft get() = baseWidth - EDGE - BAR
-    private val trackHeight get() = shownRows * ROW
+    private val trackHeight get() = shownRows * row
     private fun thumbHeight() = maxOf(4, trackHeight * shownRows / maxOf(1, itemCount()))
     private fun thumbTop(): Int {
         val most = itemCount() - shownRows
@@ -303,7 +332,7 @@ abstract class DockPanel(protected val screen: Screen, private val id: String, t
 
     private fun zone(lx: Double, ly: Double): Zone = when {
         open && lx >= baseWidth - CORNER && ly >= baseHeight - CORNER -> Zone.CORNER
-        open && lx >= baseWidth - EDGE && ly >= ROW -> Zone.WIDTH
+        open && lx >= baseWidth - EDGE && ly >= row -> Zone.WIDTH
         scrolls() && lx >= trackLeft - 2 && ly >= listTop && ly < listTop + trackHeight -> Zone.SCROLL
         open && !fixedRows && ly >= baseHeight - GRIP -> Zone.ROWS
         else -> Zone.CONTENT
@@ -349,7 +378,7 @@ abstract class DockPanel(protected val screen: Screen, private val id: String, t
                     graphics.fill(trackLeft, listTop, trackLeft + BAR, listTop + trackHeight, 0x40FFFFFF)
                     graphics.fill(trackLeft, thumbTop(), trackLeft + BAR, thumbTop() + thumbHeight(), if (thumbLit) 0xFFFFFFFF.toInt() else 0xC0FFFFFF.toInt())
                 }
-                if ((idle && zone == Zone.WIDTH) || drag == Drag.WIDTH) graphics.fill(baseWidth - 1, ROW, baseWidth, baseHeight - CORNER, lit)
+                if ((idle && zone == Zone.WIDTH) || drag == Drag.WIDTH) graphics.fill(baseWidth - 1, row, baseWidth, baseHeight - CORNER, lit)
                 val cornerColour = if ((idle && zone == Zone.CORNER) || drag == Drag.CORNER) 0xFFFFFFFF.toInt() else 0x70FFFFFF
                 graphics.fill(baseWidth - 2, baseHeight - 2, baseWidth - 1, baseHeight - 1, cornerColour)
                 graphics.fill(baseWidth - 4, baseHeight - 2, baseWidth - 3, baseHeight - 1, cornerColour)
@@ -370,7 +399,7 @@ abstract class DockPanel(protected val screen: Screen, private val id: String, t
             Zone.CORNER -> tip(graphics, Ui.text("skysmapexposer.bar.drag_make_bigger_smaller"), mouseX, mouseY)
             else -> {}
         }
-        if (drag == Drag.CORNER) tip(graphics, Ui.text("skysmapexposer.bar.size_x", "%.2f".format(scale).trimEnd('0').trimEnd('.')), mouseX, mouseY)
+        if (drag == Drag.CORNER) tip(graphics, Ui.text("skysmapexposer.bar.size_x", "%.2f".format(size).trimEnd('0').trimEnd('.')), mouseX, mouseY)
     }
 
     private fun tip(graphics: GuiGraphicsExtractor, text: String, mouseX: Int, mouseY: Int) = tooltip(graphics, text, mouseX, mouseY)
@@ -384,7 +413,7 @@ abstract class DockPanel(protected val screen: Screen, private val id: String, t
                 val stack = stack()
                 val top = stack[0]
                 cornerBox = intArrayOf(top.int("x"), top.int("y"), width, stack.sumOf { if (it === record) height else it.int("h") })
-                cornerScale = scale
+                cornerScale = size
                 begin(Drag.CORNER, event)
             }
             Zone.WIDTH -> begin(Drag.WIDTH, event)
@@ -458,15 +487,15 @@ abstract class DockPanel(protected val screen: Screen, private val id: String, t
             }
             Drag.SCROLL -> scrollTo(localY(my))
             Drag.ROWS -> {
-                val at = floor(((my - y) / scale - listTop) / ROW).toInt()
+                val at = floor(((my - y) / scale - listTop) / row).toInt()
                 // Below the last line of a short list, only more rows than it had: those it has no lines for are kept.
                 r["rows"] = (if (at >= itemCount()) maxOf(at, startRows) else at).coerceIn(1, MAX_ROWS)
             }
             Drag.WIDTH -> {
                 val stack = stack()
                 val natural = sharedNatural(stack)
-                val most = floor((screen.width - x) / scale - natural).toInt()
-                val extra = floor((mx - x) / scale - natural).toInt().coerceIn(0, maxOf(0, most))
+                val most = floor((screen.width - x) / size - natural).toInt()
+                val extra = floor((mx - x) / size - natural).toInt().coerceIn(0, maxOf(0, most))
                 for (panel in stack) panel["extra"] = extra
             }
             Drag.CORNER -> {
@@ -474,8 +503,10 @@ abstract class DockPanel(protected val screen: Screen, private val id: String, t
                 val grow = minOf((mx - x0) / w0, (my - y0) / h0).toFloat()
                 var size = snapScale(cornerScale * grow)
                 val stack = stack()
-                val baseStack = stack.sumOf { if (it === r) baseHeight.toDouble() else (it.int("h") / it.float("scale")).toDouble() }.toFloat()
-                while (size > MIN_SCALE && (x0 + baseWidth * size > screen.width || y0 + baseStack * size > screen.height)) size -= step()
+                val others = stack.filter { it !== r }.sumOf { (it.int("h") / it.float("scale")).toDouble() }.toFloat()
+                fun fits() = x0 + widthAt(size, sharedNatural(stack, size), r.int("extra")) <= screen.width &&
+                    y0 + others * size + heightAt(size, shownRows) <= screen.height
+                while (size > minScale && !fits()) size -= step()
                 size = snapScale(size)
                 for (panel in stack) panel["scale"] = size
             }
@@ -532,30 +563,32 @@ abstract class DockPanel(protected val screen: Screen, private val id: String, t
         val wanted = stack.map { panel -> minOf(panel.int("rows"), maxOf(1, panel["items"] as? Int ?: panel.int("rows"))) }
         val rows = wanted.toIntArray()
         val opens = stack.map { if (it === r) open else it.bool("open") }
-        val fixed = stack.map { if (it === r) fixedHeight() else it.int("fixed") }
-        val natural = sharedNatural(stack)
-        fun stackWidth() = (natural + extra) * size
-        fun stackHeight() = stack.indices.sumOf { fixed[it] + if (opens[it]) rows[it] * ROW else 0 } * size
+        fun stackWidth() = widthAt(size, sharedNatural(stack, size), extra)
+        // A panel of an older version does not say how high its rows are either.
+        fun stackHeight() = stack.indices.sumOf {
+            if (stack[it] === r) heightAt(size, rows[it])
+            else ceil((stack[it].int("fixed") + if (opens[it]) rows[it] * ((stack[it]["row"] as? Float) ?: OLD_ROW) else 0f) * size).toInt()
+        }
         fun tallest() = stack.indices.filter { opens[it] }.maxByOrNull { rows[it] }
         while (stackWidth() > screen.width && extra > 0) extra = maxOf(0, extra - 4)
         while (stackHeight() > screen.height) {
             val t = tallest()
             when {
                 t != null && rows[t] > 3 -> rows[t]--
-                size > MIN_SCALE -> size = snapScale(size - step())
+                size > minScale -> size = snapScale(size - step())
                 t != null && rows[t] > 1 -> rows[t]--
                 else -> break
             }
         }
-        while (stackWidth() > screen.width && size > MIN_SCALE) size = snapScale(size - step())
+        while (stackWidth() > screen.width && size > minScale) size = snapScale(size - step())
         stack.forEachIndexed { i, panel ->
             panel["scale"] = size
             panel["extra"] = extra
             if (rows[i] < wanted[i]) panel["rows"] = rows[i]
         }
         val top = stack[0]
-        top["left"] = minOf(top.int("x"), (screen.width - stackWidth()).toInt()).coerceAtLeast(0)
-        top["top"] = minOf(top.int("y"), (screen.height - stackHeight()).toInt()).coerceAtLeast(0)
+        top["left"] = minOf(top.int("x"), screen.width - stackWidth()).coerceAtLeast(0)
+        top["top"] = minOf(top.int("y"), screen.height - stackHeight()).coerceAtLeast(0)
     }
 
     /**
@@ -603,7 +636,10 @@ abstract class DockPanel(protected val screen: Screen, private val id: String, t
         /** Height of one line of a tooltip. */
         private const val TIP_LINE = 10
 
-        const val ROW = 11
+        /** The least a row takes ([PanelFit]); [row] is what it takes now. */
+        const val ROW = PanelFit.ROW
+        /** What a row takes on a panel that does not say. */
+        private const val OLD_ROW = 11f
         const val GRIP = 4
         private const val EDGE = 2
         /** The scroll bar's width, just inside the edge that widens the panel. */

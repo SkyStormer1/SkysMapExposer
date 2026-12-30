@@ -57,6 +57,7 @@ One section per version, newest first, written from the commits when the version
 - Land you build over water no longer keeps the old sea floor on the map, with **Sea floor detail** on.
 - The sea floor's downloads use the processor less.
 - Xaero's full-screen map runs smoother over BlueMap's terrain: what is drawn where is worked out faster.
+- **The panels on the map fit their text at every size and GUI scale.** Letters could lose a line, such as the bottom of a g, when a panel was not at exactly full size. Text is now drawn at the nearest size that is sharp, buttons are made to fit it, and a wider panel makes its buttons wider.
 - **On JourneyMap's minimap, players you have locked on to and pings are kept at the edge** while they are off it, as on Xaero's.
 - JourneyMap's own buttons no longer light up, or show their tooltip, under the bar and **Find markers**.
 - On a network with several worlds, an old **[Clear]** button in chat no longer clears another world's map, and choosing another backup keeps the cave layer the clear was for.
