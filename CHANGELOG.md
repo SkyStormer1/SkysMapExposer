@@ -11,6 +11,7 @@ One section per version, newest first, written from the commits when the version
 - Where Bobby, Voxy or Distant Horizons keeps several worlds in one place, as on Minecraft 26.4 or where two worlds have the same seed, only the main world's land is filled in there, and what Bobby shows of another world stays off your map.
 - With Xaero's Map Selection on Manual, nothing is written into the map until you have picked one.
 - When you leave a world during a download, chat says that it stopped.
+- A download into Xaero's map no longer gives up on a region ("Xaero could not save it") while the game is slowed down in the background, as with Dynamic FPS: Xaero is given that much longer. Undo, live sync, backups and saving a terrain file wait for it the same way.
 - A terrain fill no longer waits a minute for each flat tile BlueMap refuses, such as with a 403: it goes on and tries again later, as it already did for 3D tiles.
 - Far less often a crash in Voxy ("biome is null") during a far terrain fill, live sync or land from the server: Voxy can crash when several new biomes reach it at once, so it is told of them one at a time first.
 - A terrain fill no longer builds chunks with a hole where a 3D tile could not be had: they stay empty, so running the fill again fills them.

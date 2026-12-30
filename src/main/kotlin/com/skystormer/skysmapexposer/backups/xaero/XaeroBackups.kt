@@ -6,6 +6,7 @@ import com.skystormer.skysmapexposer.levelKey
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.backups.MapHome
 import xaero.map.WorldMap
+import com.skystormer.skysmapexposer.download.xaero.XaeroWait
 import com.skystormer.skysmapexposer.download.xaero.XaeroWriter
 import com.skystormer.skysmapexposer.backups.Backups
 import com.skystormer.skysmapexposer.backups.Backups.Origin
@@ -157,9 +158,9 @@ object XaeroBackups {
 
     // ---- whose land a region has ----
 
-    /** A region being looked at: what the records say, and since when Xaero was asked to open it. */
+    /** A region being looked at: what the records say, and how long Xaero is given to open it. */
     private class Looking(val visited: java.util.concurrent.Future<VisitedLand>) {
-        val since = System.currentTimeMillis()
+        val given = XaeroWait(LOOK_WAIT)
     }
 
     /**
@@ -178,7 +179,7 @@ object XaeroBackups {
             if (!visited.yours.isEmpty || visited.notKnown.isEmpty) visited.worthCopying(null)
             else {
                 val land = landNow(origin, x, z)
-                if (land == null && System.currentTimeMillis() - asked.since < LOOK_WAIT) return null
+                if (land == null && !asked.given.over) return null
                 visited.worthCopying(land)
             }
         } catch (e: Exception) {
@@ -228,8 +229,15 @@ object XaeroBackups {
 
     // ---- Xaero's unsaved exploring ----
 
+    private class SaveAsked(val save: XaeroWriter.Save) {
+        val given = XaeroWait(SAVE_FIRST_WAIT)
+
+        /** Given up on part way (its job gone) by then: it says nothing of what was explored since. */
+        val old = XaeroWait(SAVE_FIRST_WAIT * 3)
+    }
+
     /** What Xaero was asked to save before it is copied, by region. */
-    private val saveAsked = HashMap<String, XaeroWriter.Save>()
+    private val saveAsked = HashMap<String, SaveAsked>()
     private const val SAVE_FIRST_WAIT = 10_000L
 
     /**
@@ -243,21 +251,19 @@ object XaeroBackups {
         if (!XaeroWriter.isShowing(processor, origin.dimensionId, origin.layer, origin.folder)) return true
         val region = dimension.layeredMapRegions.getLeaf(origin.layer, x, z) ?: return true
         val id = "${origin.folder}|${regionFile(x, z)}"
-        val now = System.currentTimeMillis()
-        // One given up on part way (its job gone) says nothing of what was explored since.
-        val asked = saveAsked[id]?.takeIf { now - it.asked <= SAVE_FIRST_WAIT * 3 }
+        val asked = saveAsked[id]?.takeIf { !it.old.over }
         if (asked == null) {
             if (!XaeroWriter.mayBeUnsaved(region)) return true
-            saveAsked[id] = XaeroWriter.Save(region, origin.folder)
+            saveAsked[id] = SaveAsked(XaeroWriter.Save(region, origin.folder))
             XaeroWriter.finish(processor, region)
             return null
         }
-        when (asked.state()) {
+        when (asked.save.state()) {
             XaeroWriter.SaveState.SAVED -> return true.also { saveAsked.remove(id) }
             XaeroWriter.SaveState.FAILED -> return false.also { saveAsked.remove(id) }
             XaeroWriter.SaveState.WAITING -> {}
         }
-        if (now - asked.asked > SAVE_FIRST_WAIT) {
+        if (asked.given.over) {
             saveAsked.remove(id)
             Log.warn("Xaero did not save region {}_{} within {} s, so its file is without the newest exploring", x, z, SAVE_FIRST_WAIT / 1000)
             return false

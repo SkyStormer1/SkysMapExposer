@@ -8,6 +8,7 @@ import com.skystormer.skysmapexposer.download.RegionJob
 import com.skystormer.skysmapexposer.download.TickGuard
 import com.skystormer.skysmapexposer.download.xaero.XaeroLiveSync
 import com.skystormer.skysmapexposer.download.xaero.XaeroOpening
+import com.skystormer.skysmapexposer.download.xaero.XaeroWait
 import com.skystormer.skysmapexposer.download.xaero.XaeroWriter
 import com.skystormer.skysmapexposer.sharing.xaero.XaeroTerrainSave
 import com.skystormer.skysmapexposer.terrain.MemoryGuard
@@ -65,7 +66,7 @@ internal object XaeroGapFinder {
             return
         }
         if (current != null) {
-            read(processor, session, current, wanted != null, now)
+            read(processor, session, current, wanted != null)
             return
         }
         if (wanted == null || Config.preferBlueMapTerrain || MemoryGuard.game.low || !shows(processor, wanted.target)) return
@@ -88,13 +89,13 @@ internal object XaeroGapFinder {
             return
         }
         val (x, z) = next
-        Look(wanted.target, record, ages.minuteOf(folder, x, z), XaeroOpening(folder, wanted.target.layer, x, z, LOAD_WAIT, now)).also {
+        Look(wanted.target, record, ages.minuteOf(folder, x, z), XaeroOpening(folder, wanted.target.layer, x, z, XaeroWait(LOAD_WAIT))).also {
             looking = it
-            read(processor, session, it, true, now)
+            read(processor, session, it, true)
         }
     }
 
-    private fun read(processor: MapProcessor, session: Session, current: Look, mapOpen: Boolean, now: Long) {
+    private fun read(processor: MapProcessor, session: Session, current: Look, mapOpen: Boolean) {
         val target = current.target
         if (target.session !== session || !shows(processor, target)) {
             looking = null
@@ -108,7 +109,7 @@ internal object XaeroGapFinder {
             session.gapChecks.done(current.record, opening.x, opening.z, current.minute)
             found++
             looking = null
-        } else if (!mapOpen || opening.late(now)) {
+        } else if (!mapOpen || opening.late) {
             opening.letGo(processor)
             if (mapOpen) session.gapChecks.giveUp(current.record, opening.x, opening.z, current.minute)
             looking = null

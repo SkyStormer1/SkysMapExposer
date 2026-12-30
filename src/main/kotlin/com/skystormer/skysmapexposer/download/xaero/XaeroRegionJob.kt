@@ -84,7 +84,7 @@ object XaeroRegionJob {
     }
 
     internal class Active(job: Job, val pending: Pending) {
-        val opening = XaeroOpening(job.folder, job.layer, pending.regionX, pending.regionZ, LOAD_WAIT)
+        val opening = XaeroOpening(job.folder, job.layer, pending.regionX, pending.regionZ, XaeroWait(LOAD_WAIT))
         var pixels: XaeroWriter.Pixels? = null
         var region: MapRegion? = null
         var next = 0
@@ -97,8 +97,8 @@ object XaeroRegionJob {
         var noted = false
         /** What has been written into it so far. */
         var changed = ChunkCount()
-        /** When the last tile chunk was written for an incremental save waiting on cache preparation. */
-        var writtenAt = 0L
+        /** Set once its last tile chunk is written, while Xaero prepares its cache for an incremental save. */
+        var cache: XaeroWait? = null
     }
 
     internal class Job(
@@ -177,7 +177,7 @@ object XaeroRegionJob {
         job?.let { left ->
             left.cancel()
             // As on JourneyMap's map: the region it was at has land of the download already, which would else count as yours.
-            val active = left.active?.takeIf { it.changed.any && it.writtenAt == 0L }
+            val active = left.active?.takeIf { it.changed.any && it.cache == null }
             active?.pixels?.let { written ->
                 Log.guarded("Could not note a region written while leaving") { noteBiomes(left, written, reached(active.most)) }
                 background("SkysMapExposer late notes") { Log.guarded("Could not save what was written while leaving") { left.records?.saveLate() } }
@@ -243,7 +243,7 @@ object XaeroRegionJob {
      */
     private fun crashed(job: Job, why: String) {
         val unwritten = job.active?.takeIf { it.pixels == null }
-        val pendingSave = job.active?.takeIf { it.writtenAt != 0L }?.region
+        val pendingSave = job.active?.takeIf { it.cache != null }?.region
         job.stopOnError(why)
         // Nothing waits for these any more: Xaero saves them on its own time.
         job.saves.takeAll().forEach(job::counted)
@@ -257,22 +257,21 @@ object XaeroRegionJob {
 
     private fun tick(job: Job) {
         val processor = WorldMapSession.getCurrentSession()?.mapProcessor ?: return
-        val now = System.currentTimeMillis()
 
-        job.saves.look(now)
+        job.saves.look()
 
         // A job cancelled between regions has nothing left to write, so it ends whatever the map shows.
         if (!(job.cancelled && job.active == null)) {
             pausedFor(job, processor)?.let { job.waitingFor = it; return }
         }
-        probe(job, processor, now)
+        probe(job, processor)
 
         val active = job.active ?: run {
             if (job.cancelled || job.saves.size >= MAX_SAVING) null
             else job.ready.poll()?.let { pending -> begin(job, pending) }
                 ?: if (job.found) job.later.removeFirstOrNull()?.also { job.active = it } else null
         }
-        if (active != null && backUp(job, active)) write(job, processor, active, now)
+        if (active != null && backUp(job, active)) write(job, processor, active)
 
         val finished = job.found && job.ready.isEmpty() && job.later.isEmpty() && job.active == null
         job.waitingFor = when {
@@ -290,10 +289,10 @@ object XaeroRegionJob {
      * time: Xaero loads each, and its gaps go back. One Xaero does not load in time gets everything
      * fetched, as before.
      */
-    private fun probe(job: Job, processor: MapProcessor, now: Long) {
+    private fun probe(job: Job, processor: MapProcessor) {
         while (job.probing.size < PROBES_AT_ONCE) {
             val probe = job.probes.poll() ?: break
-            probe.opening = XaeroOpening(job.folder, job.layer, probe.regionX, probe.regionZ, PROBE_WAIT, now)
+            probe.opening = XaeroOpening(job.folder, job.layer, probe.regionX, probe.regionZ, XaeroWait(PROBE_WAIT))
             job.probing.add(probe)
         }
         job.probing.removeAll { probe ->
@@ -306,7 +305,7 @@ object XaeroRegionJob {
                     probe.answer.complete(gaps)
                     true
                 }
-                probe.opening.late(now) -> true.also { letGo(processor, probe) }
+                probe.opening.late -> true.also { letGo(processor, probe) }
                 else -> false
             }
         }
@@ -362,11 +361,11 @@ object XaeroRegionJob {
         job.active = null
     }
 
-    private fun write(job: Job, processor: MapProcessor, active: Active, now: Long) {
+    private fun write(job: Job, processor: MapProcessor, active: Active) {
         val pending = active.pending
         val region = active.region ?: active.opening.loaded(processor)
         if (region == null) {
-            if (active.opening.late(now)) {
+            if (active.opening.late) {
                 if (!active.retried) {
                     // Once more at the end, when Xaero is less busy.
                     job.later.addLast(Active(job, pending).also { it.retried = true; it.backedUp = active.backedUp; it.noted = active.noted })
@@ -394,10 +393,10 @@ object XaeroRegionJob {
             XaeroWriter.release(region)
             return skip(job, pending, SkippedRegions.UNREADABLE)
         }
-        if (active.writtenAt != 0L) {
+        active.cache?.let { cache ->
             // Wait for Xaero to upload only the modified tile chunks before saving,
             // so MapSaveLoad does not refresh all 64 tile chunks back to blank.
-            if (!XaeroWriter.liveCacheReady(region) && now - active.writtenAt < LIVE_CACHE_WAIT) return
+            if (!XaeroWriter.liveCacheReady(region) && !cache.over) return
             save(job, active, region) { XaeroWriter.finishLive(region) }
             job.done.incrementAndGet()
             job.active = null
@@ -435,7 +434,7 @@ object XaeroRegionJob {
                 if (active.changed.any) {
                     if (job.coloured) {
                         if (!XaeroWriter.liveCacheReady(region)) {
-                            active.writtenAt = now
+                            active.cache = XaeroWait(LIVE_CACHE_WAIT)
                             active.next = TILE_CHUNKS
                             return
                         }

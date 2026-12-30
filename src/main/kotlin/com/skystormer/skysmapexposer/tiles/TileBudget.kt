@@ -82,11 +82,25 @@ class FramePacer(
     private var average = -1.0
     private var judgedAt = 0L
 
+    /**
+     * Milliseconds the game has got on for: as the clock goes while it draws ten frames a second or more, and slower with fewer
+     * (a tenth of it at one a second, as in the background with Dynamic FPS). For waits on what is done frame by frame.
+     */
+    @Volatile
+    var played = 0L
+        private set
+    private var playedNanos = 0L
+    private var tickedAt = 0L
+
     /** Client thread, each tick. */
     fun tick() {
+        val now = clock()
+        // With few frames the ticks come several at once, after a long gap: only so much of that gap counts.
+        if (tickedAt != 0L) playedNanos += (now - tickedAt).coerceIn(0L, COUNTED_NANOS)
+        tickedAt = now
+        played = playedNanos / 1_000_000L
         val took = frameTime().toDouble()
         average = if (average < 0) took else average * 0.9 + took * 0.1
-        val now = clock()
         if (judgedAt == 0L) judgedAt = now
         if (now - judgedAt >= JUDGE_NANOS) {
             judgedAt = now
@@ -103,6 +117,8 @@ class FramePacer(
         const val SLOW_NANOS = 25_000_000L
         const val LOW_HEAP = 0.15
         private const val JUDGE_NANOS = 1_000_000_000L
+        /** The most of the time between two ticks that counts as [played]. */
+        private const val COUNTED_NANOS = 100_000_000L
 
         /** The one the client ticks. */
         val game = FramePacer()
