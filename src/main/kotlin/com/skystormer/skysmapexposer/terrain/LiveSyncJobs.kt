@@ -7,7 +7,6 @@ import com.skystormer.skysmapexposer.bluemap.BlueMap
 import com.skystormer.skysmapexposer.bluemap.BlueMapPicture
 import com.skystormer.skysmapexposer.lruMap
 import com.skystormer.skysmapexposer.serverdata.MapLand
-import com.skystormer.skysmapexposer.serverdata.ServerData
 import com.skystormer.skysmapexposer.serverdata.ServerRange
 import net.minecraft.client.Minecraft
 import net.minecraft.client.multiplayer.ClientLevel
@@ -17,7 +16,6 @@ import net.minecraft.world.level.biome.Biome
 import net.minecraft.world.level.block.state.BlockState
 import net.minecraft.world.level.chunk.PalettedContainerFactory
 import java.util.concurrent.atomic.AtomicInteger
-import com.skystormer.skysmapexposer.terrain.LiveSyncArea.loadedForSync
 
 /** Live sync at work in one dimension ([LiveSyncJob]), and what it hands around: tiles as read, what came of a fetch, and of a look at a tile. */
 internal object LiveSyncJobs {
@@ -27,7 +25,7 @@ internal object LiveSyncJobs {
     internal class DecodedHires(val tile: ChunkRebuilder.Tile, override val hash24: Int, override val modifiedAtMs: Long, val fetchedAt: Long) : Tile3d
 
     /** A square of a flat tile that is not as [FlatRecord] has it: its 3D ground is to be looked at again. */
-    internal class ChangedCell(val tx: Int, val tz: Int, val cell: Int, val cells: Int, val hash: Int, val seenAt: Long, val changedAfter: Long)
+    internal class ChangedCell(val mod: SyncedMod, val tx: Int, val tz: Int, val cell: Int, val cells: Int, val hash: Int, val seenAt: Long, val changedAfter: Long)
 
     internal sealed interface FetchResult<out T> {
         class Hit<T>(val value: T) : FetchResult<T>
@@ -37,9 +35,9 @@ internal object LiveSyncJobs {
     }
 
     /**
-     * What came of a tile: whether every chunk under it that is Voxy's to have was looked at and, where it changed,
+     * What came of a tile: whether every chunk under it that a far terrain mod is to have was looked at and, where it changed,
      * written; whether it [failed] to download; and when to look again, as you were there too
-     * recently to believe a tile without a date ([VoxySyncPolicy.lookAgainAt]), or 0. [refused]: Voxy did not take a chunk
+     * recently to believe a tile without a date ([SyncPolicy.lookAgainAt]), or 0. [refused]: a mod did not take a chunk
      * that changed, so the tile is to be looked at again.
      */
     internal class Looked(val settled: Boolean, val failed: Boolean = false, val againAt: Long = 0L, val refused: Boolean = false) {
@@ -55,7 +53,6 @@ internal object LiveSyncJobs {
         val dimension: String,
         val map: String,
         val source: Config.TerrainFillSource,
-        target: VoxyTarget?,
         factory: PalettedContainerFactory?,
         registries: RegistryAccess,
         standingBiome: Holder<Biome>?,
@@ -65,39 +62,36 @@ internal object LiveSyncJobs {
         height: Int,
         val worldMapEnabled: Boolean,
         val level: ClientLevel,
-        /** The names in [Config] of the copies wanted, those not [ready][copies] included. */
-        val copiesWanted: List<String>,
-        val copies: List<LiveCopy>,
-        /** Why a copy wanted is not ready. */
-        val copyNotes: List<String>,
-        /** Voxy is to be synced, whether or not it could be opened ([voxyEnabled]). */
-        val wantVoxy: Boolean,
+        /** The names in [Config] of the far terrain mods wanted, those not [ready][far] included. */
+        val farWanted: List<String>,
+        ready: List<SyncTarget>,
+        /** Why one wanted is not ready. */
+        val farNotes: List<String>,
     ) {
         /** Null when only your map is kept in sync. */
         val makers = if (factory != null && standingBiome != null) ChunkMakers(dimension, factory, registries, standingBiome, minY, height) else null
-        /** Voxy as it is open now; another one once it was opened anew ([VoxyGuard.reopen]). */
-        @Volatile var target = target
+        /** The far terrain mods kept in sync. */
+        val far = ready.map { sync -> SyncedMod(sync) { if (isHere()) Log.warn("{}", it) } }
 
-        /** Everything asked of [target] on live sync's thread goes through this. */
-        val voxy = VoxyGuard(warn = { if (isHere()) Log.warn("{}", it) }) { voxyIsBack = true }
-        val voxyEnabled = target != null
-        /** Whether Voxy gets 3D ground: [CopySync] uses the 3D tiles whatever Voxy's [source] is. */
-        val voxy3d: Boolean get() = voxyEnabled && source != Config.TerrainFillSource.SURFACE
-        val copySync = CopySync(dimension, copies, here = ::isHere, covered = { copy, at -> ServerData.covers(copy.name, dimension, at.x(), at.z()) }) { loadedForSync(dimension, it.x(), it.z()) }
+        /** Whether they get 3D ground. */
+        val far3d: Boolean get() = far.isNotEmpty() && source != Config.TerrainFillSource.SURFACE
+
+        /** Whether one of them has as much 3D ground as there may be ([HybridCore]). */
+        val isFull: Boolean get() = far.any { HybridCore.isFull(source, it.index, dimension) }
 
         /** The mods kept in sync, by the names [ServerRange] knows them by. */
-        val farMods = listOfNotNull("Voxy".takeIf { voxyEnabled }) + copies.map { it.name }
+        val farMods = far.map { it.name }
         val mods = farMods + listOfNotNull(MapLand.NAME.takeIf { worldMapEnabled })
 
         /** What BlueMap's flat tiles looked like, for each of them. */
-        val flats = listOfNotNull(session.flatRecord.takeIf { voxyEnabled }) + copies.map { it.flat } + listOfNotNull(session.records.mapFlat.takeIf { worldMapEnabled })
+        val flats = far.map { it.flat } + listOfNotNull(session.records.mapFlat.takeIf { worldMapEnabled })
 
         /** Whether it still works for the level you are in; not once you changed dimension or left, before it is [stopped]. */
         fun isHere(): Boolean = !stopped && Minecraft.getInstance().level === level
         @Volatile var no3dTiles = false
         val blueMap = BlueMap(session.server.url)
-        val liveQueue = VoxySyncIndex.DebounceQueue()
-        val liveHiresQueue = VoxySyncIndex.DebounceQueue()
+        val liveQueue = SyncIndex.DebounceQueue()
+        val liveHiresQueue = SyncIndex.DebounceQueue()
         val shared = ScreenTiles<DecodedSurface>(MAX_SHARED_DECODED, MAX_SHARED_UPDATES)
 
         /** The live 3D tile being dealt with, and when BlueMap told of it. */
@@ -116,7 +110,6 @@ internal object LiveSyncJobs {
         @Volatile var heardSince = 0L
         @Volatile var heardUntil = 0L
         val startedAt = System.currentTimeMillis()
-        val checkedNotNewerHires = lruMap<Pair<Int, Int>, Long>(MAX_CHECKED_TILES)
         val checkedNotNewerSurface = lruMap<Pair<Int, Int>, Long>(MAX_CHECKED_TILES)
         val syncedNow = AtomicInteger()
         /** Tiles that could not be had, tried again later rather than missed until the next full check. */
@@ -125,8 +118,6 @@ internal object LiveSyncJobs {
         @Volatile var stopped = false
         /** It stopped on an error: not started again at once ([restarts]). */
         @Volatile var failed = false
-        /** When Voxy, wanted, last could not be opened ([System.nanoTime]). Client thread. */
-        var voxyTriedAt = System.nanoTime()
         @Volatile var thread: Thread? = null
         @Volatile var totalTiles = 0
         @Volatile var doneTiles = 0
@@ -136,8 +127,6 @@ internal object LiveSyncJobs {
         @Volatile var worldMapCaughtUp = false
         @Volatile var revalidateRequested = false
 
-        /** Voxy works again after it was left alone: the ground it missed is to be gone through again. Live sync's thread. */
-        var voxyIsBack = false
         @Volatile var error: String? = null
     }
 

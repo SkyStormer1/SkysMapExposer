@@ -190,7 +190,7 @@ internal class LiveSyncTiles(private val job: LiveSyncJob, tools: LiveSyncTools)
             read = { x, z, reply, askedAt ->
                 job.hiresUndated = reply.modifiedAtMs == 0L
                 val faces = HiresTile.read(BlueMap.gunzipIfNeeded(reply.bytes, MAX_HIRES_BYTES))
-                DecodedHires(ChunkRebuilder.Tile(faces, layout.blockX(x), layout.blockZ(z)), VoxySyncIndex.bytesHash24(reply.bytes), reply.modifiedAtMs, askedAt)
+                DecodedHires(ChunkRebuilder.Tile(faces, layout.blockX(x), layout.blockZ(z)), SyncIndex.bytesHash24(reply.bytes), reply.modifiedAtMs, askedAt)
             },
         )
     }

@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.serverdata
 
+import com.skystormer.skysmapexposer.terrain.FarStores.Shown
 import net.minecraft.nbt.CompoundTag
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -18,6 +19,16 @@ class MapSkipTest {
     @Test
     fun `none of Bobbys chunks is mapped if nothing says where they are from`() {
         assertTrue(MapSkip.skips(bobbys = true, bobbyTells = false) { false })
+    }
+
+    @Test
+    fun `where Bobby mixes worlds only this mod's land for the main one goes on the map`() {
+        for (ours in listOf(true, false)) {
+            assertFalse(MapSkip.isAnothers(Shown.THIS_ONES, ours))
+            assertTrue(MapSkip.isAnothers(Shown.ANOTHERS, ours))
+        }
+        assertFalse(MapSkip.isAnothers(Shown.MIXED, ours = true))
+        assertTrue(MapSkip.isAnothers(Shown.MIXED, ours = false), "you may have seen it in another world")
     }
 
     @Test

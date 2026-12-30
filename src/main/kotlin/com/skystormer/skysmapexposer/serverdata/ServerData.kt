@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.serverdata
 
+import com.skystormer.skysmapexposer.Worlds
 import com.skystormer.skysmapexposer.download.DownloadCheck
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.Log
@@ -257,7 +258,8 @@ object ServerData {
 
     /** The land of [level], made on the first call. Null where nothing is saved. Client thread. */
     private fun landOf(level: ClientLevel): Land? {
-        val records = ServerRecords.current
+        // Not for the world before, as you come into another.
+        val records = ServerRecords.current?.takeUnless { Worlds.waiting }
         land?.let { if (it.level === level && it.records === records) return it }
         closeLand()
         if (records == null || way == Way.NONE || Minecraft.getInstance().hasSingleplayerServer() || (FillTarget.installed().isEmpty() && !MapMods.any)) return null
@@ -298,7 +300,7 @@ object ServerData {
 
     private fun tickLand(client: Minecraft) {
         // Also if nobody said that you left. The level would stay in memory otherwise.
-        val level = client.level ?: return closeLand()
+        val level = client.level?.takeUnless { Worlds.waiting } ?: return closeLand()
         val land = landOf(level) ?: return
         ticks++
         listenForMaps()

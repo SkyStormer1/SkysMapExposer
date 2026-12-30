@@ -2,6 +2,8 @@ package com.skystormer.skysmapexposer
 
 import com.skystormer.skysmapexposer.download.xaero.LookAhead
 import com.skystormer.skysmapexposer.download.xaero.XaeroOpening
+import com.skystormer.skysmapexposer.download.xaero.XaeroWait
+import com.skystormer.skysmapexposer.tiles.FramePacer
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -71,12 +73,18 @@ class RetryTest {
 
     @Test
     fun xaeroIsGivenItsTimeToLoadARegionAgainFromWhenItIsToldTo() {
-        val opening = XaeroOpening(Path.of("map"), 0, 1, 2, wait = 30, since = 100)
-        assertFalse(opening.late(130))
-        assertTrue(opening.late(131))
-        opening.startAgain(120)
-        assertFalse(opening.late(150))
-        assertTrue(opening.late(151))
+        now = 100
+        val opening = XaeroOpening(Path.of("map"), 0, 1, 2, XaeroWait(30) { now })
+        now = 130
+        assertFalse(opening.late)
+        now = 131
+        assertTrue(opening.late)
+        now = 120
+        opening.startAgain()
+        now = 150
+        assertFalse(opening.late)
+        now = 151
+        assertTrue(opening.late)
     }
 
     @Test
@@ -91,5 +99,35 @@ class RetryTest {
         assertEquals(2, ahead.take(2, 0), "again, after all the others")
         assertEquals(0, ahead.take(0, 0))
         assertEquals(listOf(0, 1, 2, 3, 4, 5, 2, 0), begun)
+    }
+
+    /** Ticks as the game has them with [fps] frames a second, for [seconds]: at most ten in one frame, one after the other. */
+    private fun play(pacer: FramePacer, fps: Int, seconds: Int, clock: LongArray) {
+        val frame = 1_000_000_000L / fps
+        var due = 0L
+        repeat(fps * seconds) {
+            clock[0] += frame
+            due += frame
+            repeat(minOf(due / 50_000_000L, 10L).toInt()) { pacer.tick() }
+            due %= 50_000_000L
+        }
+    }
+
+    @Test
+    fun `Xaero is waited for as long as the game gets on for, so longer in the background`() {
+        val clock = longArrayOf(1L)
+        val pacer = FramePacer(frameTime = { 5_000_000L }, clock = { clock[0] }, freeHeap = { 0.5 })
+        pacer.tick()
+        fun playedIn(fps: Int, seconds: Int) = pacer.played.let { before -> play(pacer, fps, seconds, clock); pacer.played - before }
+        for (fps in listOf(240, 60, 30, 10)) assertTrue(playedIn(fps, 20) in 19_800L..20_000L, "all of it at $fps a second")
+        assertTrue(playedIn(1, 20) in 1_900L..2_000L, "a tenth of it at one a second")
+
+        val wait = XaeroWait(120_000) { pacer.played }
+        play(pacer, 1, 600, clock)
+        assertFalse(wait.over, "ten minutes in the background are one")
+        play(pacer, 60, 70, clock)
+        assertTrue(wait.over)
+        wait.startAgain()
+        assertFalse(wait.over)
     }
 }

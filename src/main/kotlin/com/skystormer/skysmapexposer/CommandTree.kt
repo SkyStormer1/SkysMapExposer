@@ -29,6 +29,13 @@ internal fun <T : ArgumentBuilder<FabricClientCommandSource, T>> T.onOff(set: (T
 internal fun <T : ArgumentBuilder<FabricClientCommandSource, T>> T.orConfirmed(run: (Typed, Boolean) -> Int): T =
     executes { run(it, false) }.then(ClientCommands.literal("confirm").executes { run(it, true) })
 
+/** As [orConfirmed], with what the `confirm` is for after that if it is given, as chat buttons do: an older one is then no yes to another question. */
+internal fun <T : ArgumentBuilder<FabricClientCommandSource, T>> T.orConfirmedFor(run: (Typed, Boolean, String?) -> Int): T =
+    executes { run(it, false, null) }.then(
+        ClientCommands.literal("confirm").executes { run(it, true, null) }
+            .then(ClientCommands.argument("what", StringArgumentType.greedyString()).executes { run(it, true, it.string("what")) }),
+    )
+
 /** A word for each choice of what is backed up first after this, finished by [each]. */
 internal fun <T : ArgumentBuilder<FabricClientCommandSource, T>> T.eachBackUp(each: LiteralArgumentBuilder<FabricClientCommandSource>.(Config.BackUp) -> Unit): T {
     for (what in Config.BackUp.entries) then(ClientCommands.literal(what.word).apply { each(what) })

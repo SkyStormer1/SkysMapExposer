@@ -2,6 +2,8 @@ package com.skystormer.skysmapexposer.backups
 
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.SafeFiles
+import com.skystormer.skysmapexposer.ServerRecords
+import com.skystormer.skysmapexposer.Worlds
 import com.skystormer.skysmapexposer.background
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
@@ -29,6 +31,8 @@ internal class PutBackWatch(
     val before: Path? = null,
     /** What goes with the files, for a map that keeps more than those (JourneyMap), is right too. Until then its note stays, for the next time you join. */
     @Volatile var restDone: Boolean = true,
+    /** The note it was read from: another than [note], if that is from before each map had its own, or the game folder was moved. */
+    private val from: Path? = null,
 ) {
     private val entries = ArrayList(entries)
 
@@ -58,7 +62,7 @@ internal class PutBackWatch(
     }
 
     /** The same, not begun yet, with the map's last save from [now] on. */
-    fun asYouLeave(now: Long = System.currentTimeMillis()) = PutBackWatch(root, target, batch, entries, since, now + LAST_SAVE_MS, before, restDone)
+    fun asYouLeave(now: Long = System.currentTimeMillis()) = PutBackWatch(root, target, batch, entries, since, now + LAST_SAVE_MS, before, restDone, from)
 
     /** Stops it after the region it is at; [over] is set then. */
     fun stop() {
@@ -123,7 +127,7 @@ internal class PutBackWatch(
                 Thread.sleep(LOOK_EVERY_MS)
             }
         } finally {
-            if (restDone) forget(root)
+            if (restDone) forget(this)
             over = true
         }
     }
@@ -140,37 +144,50 @@ internal class PutBackWatch(
         json.addProperty("since", since)
         json.addProperty("until", until)
         json.add("regions", JsonArray().also { entries.forEach(it::add) })
-        SafeFiles.writeString(root.resolve(NOTE), json.toString())
+        SafeFiles.writeString(note, json.toString())
     }
 
+    /** One for each map: another world of the server may have an undo of its own to finish. */
+    private val note: Path get() = root.resolve("$NOTE-${ServerRecords.shortName(target.folder.toAbsolutePath().normalize().toString())}$END")
+
     companion object {
-        private const val NOTE = "unfinished-undo.json"
+        private const val NOTE = "unfinished-undo"
+        private const val END = ".json"
+
+        /** The notes in [root], also one from before each map had its own. */
+        private fun notesIn(root: Path): List<Path> =
+            if (!Files.isDirectory(root)) emptyList() else Files.newDirectoryStream(root, "$NOTE*$END").use { it.sorted() }
 
         /** How long after you left the map may still be saving. */
         const val LAST_SAVE_MS = 60_000L
         private const val SETTLED_MS = 10_000L
         private const val LOOK_EVERY_MS = 1_000L
 
-        /** Takes the note in [root] away: all is as it was put back. */
-        fun forget(root: Path) = Log.guarded("Could not take away the note of an undo") { Files.deleteIfExists(root.resolve(NOTE)) }
+        /** Takes the note of [watch] away: all is as it was put back. */
+        fun forget(watch: PutBackWatch) = Log.guarded("Could not take away the note of an undo") {
+            Files.deleteIfExists(watch.note)
+            watch.from?.let(Files::deleteIfExists)
+        }
 
-        /** The batches an undo that was not finished still needs, by name. None if there is none, or its note can't be read. */
-        fun batchesIn(root: Path): List<String> = try {
-            val file = root.resolve(NOTE)
-            if (Files.notExists(file)) emptyList()
-            else JsonParser.parseString(Files.readString(file)).asJsonObject.let { note -> listOf("batch", "before").mapNotNull { note.get(it)?.asString } }
-        } catch (e: Exception) {
-            emptyList()
+        /** The batches the undos that were not finished still need, by name. None for a note that can't be read. */
+        fun batchesIn(root: Path): List<String> = notesIn(root).flatMap { file ->
+            try {
+                JsonParser.parseString(Files.readString(file)).asJsonObject.let { note -> listOf("batch", "before").mapNotNull { note.get(it)?.asString } }
+            } catch (e: Exception) {
+                emptyList()
+            }
         }
 
         /**
          * The one the game closed on, in [root], of the map with region files ending [extension]; null if there is none, its note can't be
-         * read, or its map is not in [home], the map you are playing with: then it is another game folder's to finish.
+         * read, or its map is not in [home], the map you are playing with: then it is another game folder's to finish. Of several
+         * the first whose map [isHere], as it is of the world you are in.
          */
-        fun read(root: Path, extension: String, home: MapHome?, game: Path? = NotedFolder.game()): PutBackWatch? = try {
-            val file = root.resolve(NOTE)
-            if (Files.notExists(file)) null
-            else {
+        fun read(root: Path, extension: String, home: MapHome?, game: Path? = NotedFolder.game(), isHere: (Backups.Target) -> Boolean = { Worlds.isHere(it.dimensionId, it.folder) }): PutBackWatch? =
+            notesIn(root).mapNotNull { readNote(it, root, extension, home, game) }.firstOrNull { isHere(it.target) }
+
+        private fun readNote(file: Path, root: Path, extension: String, home: MapHome?, game: Path?): PutBackWatch? = try {
+            run {
                 val json = JsonParser.parseString(Files.readString(file)).asJsonObject
                 val dimension = json.get("dimension").asString
                 val folder = home?.find(dimension, NotedFolder.read(json, game), NotedFolder.written(json))?.folder
@@ -181,7 +198,7 @@ internal class PutBackWatch(
                 if (listOfNotNull(batch, before).any { it.normalize().parent != root.normalize() }) null
                 else if (regions.any { !it.removeSuffix(Backups.ABSENT).endsWith(extension) }) null
                 else if (folder == null) null.also { Log.warn("The undo that was not finished is of {}, which is not the map you are playing with, so it is left alone", NotedFolder.written(json)) }
-                else PutBackWatch(root, Backups.Target(dimension, json.get("layer").asInt, folder), batch, regions, json.get("since").asLong, json.get("until").asLong, before, json.get("restDone")?.asBoolean ?: true)
+                else PutBackWatch(root, Backups.Target(dimension, json.get("layer").asInt, folder), batch, regions, json.get("since").asLong, json.get("until").asLong, before, json.get("restDone")?.asBoolean ?: true, file)
             }
         } catch (e: Exception) {
             Log.warn("Could not read the note of an undo that was not finished: {}", e.toString())

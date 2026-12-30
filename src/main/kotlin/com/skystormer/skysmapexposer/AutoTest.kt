@@ -368,8 +368,8 @@ object AutoTest {
                     val wrapper = com.seibel.distanthorizons.api.DhApi.Delayed.worldProxy.allLoadedLevelWrappers.firstOrNull { it.wrappedMcObject === level } ?: return Log.warn("AutoTest: no DH here")
                     // Not on the game's thread: DH may need that to answer.
                     background("AutoTest DH") {
-                        val ours = com.skystormer.skysmapexposer.terrain.DhTarget.create(level).getOrThrow().let { dh ->
-                            dh.ours(listOf(net.minecraft.world.level.ChunkPos(x shr 4, z shr 4))).isNotEmpty().also { dh.close() }
+                        val ours = com.skystormer.skysmapexposer.terrain.SyncTargets.open("Distant Horizons", Session.current!!, level).getOrThrow().let { dh ->
+                            (dh.has(listOf(net.minecraft.world.level.ChunkPos(x shr 4, z shr 4))).single() == com.skystormer.skysmapexposer.terrain.Has.BLUEMAPS).also { dh.close() }
                         }
                         api.createSoftCache().use { cache ->
                             val point = api.getSingleDataPointAtBlockPos(wrapper, x, y, z, cache)
@@ -377,7 +377,7 @@ object AutoTest {
                         }
                     }
                 }
-                "copylog" -> Log.info("AutoTest: {}", com.skystormer.skysmapexposer.terrain.LiveSync.copiesStatus())
+                "copylog" -> Log.info("AutoTest: {}", com.skystormer.skysmapexposer.terrain.LiveSync.status())
                 "fillwait" -> {
                     if (com.skystormer.skysmapexposer.terrain.TerrainFill.running) {
                         queue.addFirst(step)

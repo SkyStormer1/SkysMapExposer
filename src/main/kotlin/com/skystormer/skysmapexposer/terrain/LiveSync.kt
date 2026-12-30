@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.terrain
 
+import com.skystormer.skysmapexposer.Worlds
 import com.skystormer.skysmapexposer.said
 import com.skystormer.skysmapexposer.MapExposerClient
 import com.skystormer.skysmapexposer.terrain.LiveSyncJobs.DecodedSurface
@@ -22,10 +23,10 @@ import net.minecraft.client.multiplayer.ClientLevel
 import net.minecraft.world.level.chunk.PalettedContainerFactory
 
 /**
- * Client-only Voxy & Worldmap live sync powered by BlueMap, and the loop Bobby's and Distant Horizons' share ([CopySync]):
+ * Client-only live sync of the far terrain mods (Voxy, Bobby and Distant Horizons, [SyncTarget]) and your map, powered by BlueMap:
  *  - Zero-double-decode bridge via [TileStore.lowresArrived] (`onDecodedLowresTile`).
  *  - Looks once more right before it writes, so land you just walked into stays as it is.
- *  - Notes a chunk as written only once Voxy took all of it, and replaces one only with all its 3D tiles in hand.
+ *  - Notes a chunk as written only once the mod took all of it, and replaces one only with all its 3D tiles in hand.
  *  - One bad tile is tried again later and never stops the rest.
  *  - Goes over everything again now and then, for changes BlueMap told of while it was not heard.
  */
@@ -44,7 +45,7 @@ object LiveSync {
 
     @Volatile internal var gameBusy = false
 
-    private var copiesAskedAt = 0L
+    private var modsAskedAt = 0L
 
     /** Whether it has tiles left to go through, as against watching for changes. */
     val working: Boolean get() = job?.let { !it.stopped && !(it.caughtUp && it.worldMapCaughtUp) } ?: false
@@ -64,10 +65,8 @@ object LiveSync {
         val level = minecraft.level
         val player = minecraft.player
         val farMods = if (Config.farLiveSync && !TerrainFill.running) FillTarget.chosen() else emptyList()
-        val wantVoxy = "Voxy" in farMods
         val wantWorldMap = Config.worldMapLiveSync && MapMods.adapter?.canLiveSync == true
-        val wantCopies = farMods - "Voxy"
-        if ((!wantVoxy && !wantWorldMap && wantCopies.isEmpty()) || session == null || level == null || player == null) {
+        if ((!wantWorldMap && farMods.isEmpty()) || session == null || level == null || player == null || Worlds.waiting) {
             if (job != null) forget()
             return
         }
@@ -93,16 +92,15 @@ object LiveSync {
         val source = Config.terrainFillSource
         val current = job
         if (current != null && current.session === session && current.dimension == dimension &&
-            current.map == map && current.wantVoxy == wantVoxy &&
-            (!wantVoxy || current.source == source) &&
+            current.map == map && current.farWanted == farMods &&
+            (farMods.isEmpty() || (current.source == source && current.level === level)) &&
             current.worldMapEnabled == wantWorldMap &&
-            current.copiesWanted == wantCopies && (wantCopies.isEmpty() || current.level === level) &&
             (!current.stopped || (current.failed && restarts.waiting(System.nanoTime()))) &&
-            !voxyCameUp(current, level) && (current.stopped || !copiesChanged(current, level))
+            (current.stopped || !modsChanged(current, level))
         ) {
-            if (!current.stopped) {
-                current.copies.forEach { it.tick() }
-                openVoxyAnew(current, level)
+            if (!current.stopped) for (mod in current.far) {
+                mod.sync.tick()
+                openAnew(current, mod, level)
             }
             return
         }
@@ -111,22 +109,18 @@ object LiveSync {
         // Starting takes memory of its own: not while there is none to spare.
         if (MemoryGuard.game.low) return
 
-        val target = if (wantVoxy) FillTarget.opening { VoxyTarget.create(level) }.getOrNull() else null
-        val effectiveVoxy = target != null
-        if (!effectiveVoxy && !wantWorldMap && wantCopies.isEmpty()) return
-        val made = wantCopies.map { copyOf(it, level) }
-        val copies = made.mapNotNull { it.getOrNull() }
-        val notes = wantCopies.zip(made).mapNotNull { (name, copy) -> copy.exceptionOrNull()?.let { "$name: ${it.message}" } }
-        val factory = if (effectiveVoxy || copies.isNotEmpty()) PalettedContainerFactory.create(level.registryAccess()) else null
-        val wants3d = copies.isNotEmpty() || (effectiveVoxy && source != Config.TerrainFillSource.SURFACE)
-        val textureBlocks = if (wants3d) TextureBlocks.build(minecraft) else null
+        val made = farMods.map { SyncTargets.open(it, session, level) }
+        val far = made.mapNotNull { it.getOrNull() }
+        val notes = farMods.zip(made).mapNotNull { (name, mod) -> mod.exceptionOrNull()?.let { "$name: ${it.message}" } }
+        val factory = if (far.isNotEmpty()) PalettedContainerFactory.create(level.registryAccess()) else null
+        val textureBlocks = if (far.isNotEmpty() && source != Config.TerrainFillSource.SURFACE) TextureBlocks.build(minecraft) else null
         val started = LiveSyncJob(
-            session, dimension, map, source, target, factory, level.registryAccess(),
+            session, dimension, map, source, factory, level.registryAccess(),
             if (factory != null) level.getBiome(player.blockPosition()) else null,
-            if (effectiveVoxy) VanillaBlockColors.build(minecraft) else null,
-            textureBlocks, level.minY, level.height, wantWorldMap, level, wantCopies, copies, notes, wantVoxy,
+            if (far.isNotEmpty()) VanillaBlockColors.build(minecraft) else null,
+            textureBlocks, level.minY, level.height, wantWorldMap, level, farMods, far, notes,
         )
-        copiesAskedAt = System.currentTimeMillis()
+        modsAskedAt = System.currentTimeMillis()
         job = started
         started.thread = background("SkysMapExposer live sync") { work(started) }
     }
@@ -137,45 +131,32 @@ object LiveSync {
     /** On a server that sends Distant Horizons its terrain, what was filled there may be the server's by now, and DH does not say so. */
     private fun forgetServersGround(session: Session, dimension: String) {
         val now = System.currentTimeMillis()
-        if (now - serverAskedAt < COPY_READY_EVERY_MS || !FillTarget.isInstalled("distanthorizons")) return
+        if (now - serverAskedAt < MOD_READY_EVERY_MS || !FillTarget.isInstalled("distanthorizons")) return
         serverAskedAt = now
         // A DH without these insides is not kept up to date at all.
         if (try { DhTarget.serverSendsTerrain() } catch (_: LinkageError) { false }) session.dhGround.forgetAll(dimension)
-    }
-
-    private fun copyOf(name: String, level: ClientLevel): Result<LiveCopy> = FillTarget.opening {
-        if (name == "Bobby") BobbyTarget.create(level, PalettedContainerFactory.create(level.registryAccess())) else DhTarget.live(level)
     }
 
     /**
      * Whether a mod that was not ready when [job] started is by now, or one no longer is: asked now and then, as DH opens its
      * world after you join, and hears from the server after that.
      */
-    private fun copiesChanged(job: LiveSyncJob, level: ClientLevel): Boolean {
+    private fun modsChanged(job: LiveSyncJob, level: ClientLevel): Boolean {
         val now = System.currentTimeMillis()
-        if (job.copiesWanted.isEmpty() || now - copiesAskedAt < COPY_READY_EVERY_MS) return false
-        copiesAskedAt = now
-        if (job.copies.any { it.unfit() != null }) return true
-        return job.copiesWanted.filter { name -> job.copies.none { it.name == name } }.any { name -> copyOf(name, level).onSuccess { it.close() }.isSuccess }
+        if (job.farWanted.isEmpty() || now - modsAskedAt < MOD_READY_EVERY_MS) return false
+        modsAskedAt = now
+        if (job.far.any { it.sync.unfit() != null }) return true
+        return job.farWanted.filter { name -> job.far.none { it.name == name } }.any { name -> SyncTargets.open(name, job.session, level).onSuccess { it.close() }.isSuccess }
     }
 
-    /** Whether Voxy, wanted but not to be opened when [current] started, can be now; tried each [VOXY_RETRY_NS]. */
-    private fun voxyCameUp(current: LiveSyncJob, level: ClientLevel): Boolean {
-        if (!current.wantVoxy || current.voxyEnabled || System.nanoTime() - current.voxyTriedAt < VOXY_RETRY_NS) return false
-        current.voxyTriedAt = System.nanoTime()
-        val target = FillTarget.opening { VoxyTarget.create(level) }.getOrNull() ?: return false
-        target.close()
-        return true
-    }
-
-    /** Opens Voxy again for [current] after errors in a row, as it may have closed the world it had ([VoxyGuard.reopen]). */
-    private fun openVoxyAnew(current: LiveSyncJob, level: ClientLevel) {
-        if (!current.voxy.reopen || System.nanoTime() - current.voxyTriedAt < VOXY_RETRY_NS) return
-        current.voxyTriedAt = System.nanoTime()
-        val target = FillTarget.opening { VoxyTarget.create(level) }.getOrNull() ?: return
-        current.voxy.reopen = false
-        // The one before is not closed: closed, it says of all land that it is there, and live sync may be asking it just now.
-        current.target = target
+    /** Opens [mod] again after errors in a row, as it may have closed the world it had ([SyncGuard.reopen]). */
+    private fun openAnew(current: LiveSyncJob, mod: SyncedMod, level: ClientLevel) {
+        if (!mod.guard.reopen || System.nanoTime() - mod.openedAt < REOPEN_NS) return
+        mod.openedAt = System.nanoTime()
+        val opened = SyncTargets.open(mod.name, current.session, level).getOrNull() ?: return
+        mod.guard.reopen = false
+        // The one before is not closed: closed, Voxy says of all land that it is there, and live sync may be asking it just now.
+        mod.sync = opened
     }
 
     /** Called when BlueMap reports a live SSE lowres tile update. */
@@ -192,7 +173,7 @@ object LiveSync {
     /** Called when BlueMap reports a live SSE 3D hires tile update. */
     fun onLiveHiresTile(map: String, tileX: Int, tileZ: Int) {
         val current = job ?: return
-        if (!current.stopped && current.map == map && (current.voxy3d || current.copies.isNotEmpty())) {
+        if (!current.stopped && current.map == map && current.far3d) {
             current.hears3d = true
             current.liveHiresQueue.mark(tileX, tileZ, System.currentTimeMillis())
         }
@@ -231,18 +212,15 @@ object LiveSync {
     }
 
     /**
-     * The change BlueMap told of at [saidAt] in 3D tile ([hx], [hz]) is not in [voxy], or not in the [copies]: its squares are
-     * looked at again, also in a later session. Returns the flat tiles over it.
+     * The change BlueMap told of at [saidAt] in 3D tile ([hx], [hz]) is not in the far terrain yet: its squares are looked at
+     * again, also in a later session. Returns the flat tiles over it.
      */
-    internal fun leaveOpen(
-        job: LiveSyncJob, hx: Int, hz: Int, saidAt: Long, voxy: Boolean = job.voxy3d, copies: Boolean = job.copies.isNotEmpty(),
-    ): Set<Pair<Int, Int>> {
+    internal fun leaveOpen(job: LiveSyncJob, hx: Int, hz: Int, saidAt: Long): Set<Pair<Int, Int>> {
         val layout = job.hiresLayout ?: return emptySet()
         val x = layout.blockX(hx)
         val z = layout.blockZ(hz)
-        val records = listOfNotNull(job.session.flatRecord.takeIf { voxy }) + if (copies) job.copies.map { it.flat } else emptyList()
-        return records.flatMapTo(HashSet()) {
-            it.lookAgain(job.dimension, x until x + layout.tileSize, z until z + layout.tileSize, job.flatTileSize, saidAt - VoxySyncPolicy.KNOWN_SLACK_MS)
+        return job.far.flatMapTo(HashSet()) {
+            it.flat.lookAgain(job.dimension, x until x + layout.tileSize, z until z + layout.tileSize, job.flatTileSize, saidAt - SyncPolicy.KNOWN_SLACK_MS)
         }
     }
 
@@ -253,7 +231,7 @@ object LiveSync {
         job.session.saveVoxySync()
         job.session.records.saveMapSync()
         job.session.flatRecord.save()
-        job.session.saveCopies()
+        job.session.saveOthers()
     }
 
     /** Stops it if it works for [session], which ends. */
@@ -266,14 +244,15 @@ object LiveSync {
         noteHeard(current, put = true)
         job = null
         current.stopped = true
-        current.target?.close()
+        current.far.filter { it.name == "Voxy" }.forEach { it.sync.close() }
         MapMods.adapter?.forgetLiveSync()
         runCatching { current.blueMap.close() }
         current.thread?.let { worker ->
             worker.interrupt()
             if (Thread.currentThread() !== worker) runCatching { worker.join(500) }
         }
-        current.copies.forEach { runCatching { it.close() } }
+        // The others only now: closing them notes what they may not have taken in.
+        current.far.forEach { runCatching { it.sync.close() } }
         saveAll(current)
         current.shared.freeMemory()
     }
@@ -285,14 +264,23 @@ object LiveSync {
         else -> null
     }
 
+    /** How it goes for the far terrain mods, or null when none is kept up to date. */
     fun status(): String? {
         val current = job ?: return null
-        if (!current.voxyEnabled) return null
+        if (current.farWanted.isEmpty()) return null
         paused()?.let { return it }
-        current.voxy.error?.let { return Ui.text("skysmapexposer.voxy.sync_trouble", it) }
-        return VOXY_LINE.say(
-            current, current.caughtUp, current.doneTiles, current.totalTiles, waiting = current.liveHiresQueue.size() + current.liveQueue.size(),
-        ) { current.session.voxySyncIndex.count(current.dimension) }
+        val names = current.far.joinToString(Ui.text("skysmapexposer.common.and")) { it.name }
+        val trouble = current.far.mapNotNull { mod -> mod.guard.error?.let { Ui.text("skysmapexposer.far.sync_trouble", mod.name, it) } }
+        val line = when {
+            current.far.isEmpty() -> null
+            trouble.isNotEmpty() -> null
+            current.no3dTiles && current.far3d -> Ui.text("skysmapexposer.far.sync_no_3d", names)
+            else -> FAR_LINE.say(
+                current, current.caughtUp, current.doneTiles, current.totalTiles, waiting = current.liveHiresQueue.size() + current.liveQueue.size(), names,
+            ) { current.far.sumOf { it.index.count(current.dimension) } }
+        }
+        val waiting = current.farNotes.takeIf { it.isNotEmpty() }?.let { Ui.text("skysmapexposer.far.sync_waiting", it.joinToString()) }
+        return (listOfNotNull(line) + trouble + listOfNotNull(waiting)).joinToString(". ")
     }
 
     fun worldMapStatus(): String? {
@@ -307,38 +295,23 @@ object LiveSync {
 
     /** A status line, by the names of its texts. */
     private class StatusLine(private val error: String, private val watching: String, private val progress: String, private val starting: String) {
-        /** How far [job] is with it: [done] of [total] tiles until [caughtUp], and then how many changes are [waiting]. [chunks] counts those written. */
-        fun say(job: LiveSyncJob, caughtUp: Boolean, done: Int, total: Int, waiting: Int, chunks: () -> Int): String {
-            job.error?.let { return Ui.text(error, it) }
+        /** How far [job] is with it: [done] of [total] tiles until [caughtUp], and then how many changes are [waiting]. [names] go first in the text. [chunks] counts those written. */
+        fun say(job: LiveSyncJob, caughtUp: Boolean, done: Int, total: Int, waiting: Int, vararg names: Any, chunks: () -> Int): String {
+            job.error?.let { return Ui.text(error, *names, it) }
             return when {
-                caughtUp -> Ui.text(watching, chunks(), waiting)
-                total > 0 -> Ui.text(progress, done, total, chunks())
-                else -> Ui.text(starting)
+                caughtUp -> Ui.text(watching, *names, chunks(), waiting)
+                total > 0 -> Ui.text(progress, *names, done, total, chunks())
+                else -> Ui.text(starting, *names)
             }
         }
     }
 
-    private val VOXY_LINE = StatusLine(
-        "skysmapexposer.voxy.sync_error", "skysmapexposer.voxy.sync_watching", "skysmapexposer.voxy.sync_progress", "skysmapexposer.voxy.sync_starting",
+    private val FAR_LINE = StatusLine(
+        "skysmapexposer.far.sync_error", "skysmapexposer.far.sync_watching", "skysmapexposer.far.sync_progress", "skysmapexposer.far.sync_starting",
     )
     private val MAP_LINE = StatusLine(
         "skysmapexposer.worldmap.sync_error", "skysmapexposer.worldmap.sync_watching", "skysmapexposer.worldmap.sync_progress", "skysmapexposer.worldmap.sync_starting",
     )
-
-    /** How it goes for Bobby and Distant Horizons, or null when neither is kept up to date. */
-    fun copiesStatus(): String? {
-        val current = job ?: return null
-        if (current.copiesWanted.isEmpty()) return null
-        paused()?.let { return it }
-        if (current.copies.isEmpty()) return Ui.text("skysmapexposer.copies.sync_waiting", current.copyNotes.joinToString())
-        val names = current.copies.joinToString(Ui.text("skysmapexposer.common.and")) { it.name }
-        val status = when {
-            current.no3dTiles -> Ui.text("skysmapexposer.copies.sync_no_3d", names)
-            current.error != null -> Ui.text("skysmapexposer.copies.sync_error", names, current.error ?: "")
-            else -> Ui.text("skysmapexposer.copies.sync_watching", names, current.copySync.written, current.copySync.cells.size + current.liveHiresQueue.size())
-        }
-        return (listOf(status) + current.copyNotes).joinToString(". ")
-    }
 
     private fun work(job: LiveSyncJob) {
         try {
@@ -372,12 +345,11 @@ object LiveSync {
         }
     }
 
-    private const val VOXY_RETRY_NS = 30_000_000_000L
-    internal const val MAX_INGEST_QUEUE = 400
+    private const val REOPEN_NS = 30_000_000_000L
     internal const val RECHECK_VISITED_MS = 15 * 60_000L
 
     /** How long a change BlueMap told of is tried for while its tiles do not download. */
     internal const val LIVE_RETRY_FOR_MS = 60 * 60_000L
     internal const val LIVE_RETRY_WAIT_MS = 60_000L
-    private const val COPY_READY_EVERY_MS = 10_000L
+    private const val MOD_READY_EVERY_MS = 10_000L
 }

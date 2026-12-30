@@ -4,6 +4,7 @@ import com.skystormer.skysmapexposer.InRegion
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.MapMods
 import com.skystormer.skysmapexposer.ServerRecords
+import com.skystormer.skysmapexposer.Worlds
 import com.skystormer.skysmapexposer.download.DownloadedGround
 import com.skystormer.skysmapexposer.plain
 import net.fabricmc.loader.api.FabricLoader
@@ -41,16 +42,16 @@ object SyncedLand {
     private fun take(told: Told) {
         val records = ServerRecords.current ?: return
         Minecraft.getInstance().execute {
-            // You left, or are on another server: these notes are not for that map any more.
-            if (records !== ServerRecords.current) return@execute
+            // You left, or are in another world or on another server: these notes are not for that map any more.
+            if (records !== ServerRecords.current || Worlds.waiting) return@execute
             Log.guarded("Could not note a friend's land from Map Sync") { mapOf(told)?.let { note(records, told, it) } }
         }
     }
 
-    /** The folder with the region files of the map it is about, if that is one of the server you are on, else null. Client thread. */
+    /** The folder with the region files of the map it is about, if that is one of the world you are in, whose notes are in use, else null. Client thread. */
     private fun mapOf(told: Told): Path? {
         val folder = if (MapMods.xaeroWorldMap) told.map else told.map.resolve("day")
-        return MapMods.adapter?.home()?.find(told.dimension, folder)?.folder?.takeIf { it.plain() == folder.plain() && Files.isDirectory(it) }
+        return MapMods.adapter?.home()?.find(told.dimension, folder)?.folder?.takeIf { it.plain() == folder.plain() && Files.isDirectory(it) && Worlds.isHere(told.dimension, it) }
     }
 
     /**

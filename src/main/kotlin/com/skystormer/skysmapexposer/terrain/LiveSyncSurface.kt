@@ -32,7 +32,7 @@ import com.skystormer.skysmapexposer.terrain.LiveSync.playerChunkX
 import com.skystormer.skysmapexposer.terrain.LiveSync.playerChunkZ
 import com.skystormer.skysmapexposer.terrain.LiveSync.syncRadius
 
-/** Writing one of BlueMap's flat tiles into Voxy and your map ([syncSurfaceTile]). */
+/** Writing one of BlueMap's flat tiles into the far terrain mods and your map ([syncSurfaceTile]). */
 internal object LiveSyncSurface {
 
     internal class PlannedWorldMapChunk(val pos: ChunkPos, val action: WorldMapSyncPolicy.ChunkAction, val syncedPacked: Int)
@@ -86,22 +86,19 @@ internal object LiveSyncSurface {
         if (candidates.isEmpty()) return Looked(!skipped)
 
         // With no room left for more 3D ground, land near you is filled from the flat map rather than left empty.
-        val over3dCap = HybridCore.isFull(job.source, job.session.voxySyncIndex, job.dimension)
-        val voxyTarget = job.target
-        val voxyWantsTile = job.voxyEnabled && voxyTarget != null && builder != null && emptySection != null && (
+        fun wantsTile(mod: SyncedMod) = builder != null && emptySection != null && (
             job.source == Config.TerrainFillSource.SURFACE ||
-                over3dCap ||
+                HybridCore.isFull(job.source, mod.index, job.dimension) ||
                 forceNetwork ||
                 checkContentHash ||
                 (job.source == Config.TerrainFillSource.HYBRID &&
                     HybridCore.isTilePast(tx, tz, tileSize, centreBx, centreBz))
             )
         var failed = false
-        val none = LiveSyncVoxy.Planned(emptyList(), 0L)
-        val plan = if (!voxyWantsTile) none else job.voxy.ask({ it.chunks.isEmpty() }) {
-            LiveSyncVoxy.plan(
-                job, voxyTarget, candidates, hires3d = false, forceNetwork, checkContentHash, nowMs, changedAfter,
-                leaveOut = { pos, _ -> ServerData.covers("Voxy", job.dimension, pos.x(), pos.z()).also { if (it && changedAfter(pos) > 0L) skipped = true } },
+        fun planOf(mod: SyncedMod) = mod.guard.ask({ it.chunks.isEmpty() }) {
+            LiveSyncFar.plan(
+                job, mod, candidates, hires3d = false, forceNetwork, checkContentHash, nowMs, changedAfter,
+                leaveOut = { pos, _ -> ServerData.covers(mod.name, job.dimension, pos.x(), pos.z()).also { if (it && changedAfter(pos) > 0L) skipped = true } },
                 downgrade = { pos ->
                     when (job.source) {
                         Config.TerrainFillSource.SURFACE -> true
@@ -112,35 +109,39 @@ internal object LiveSyncSurface {
                 },
             )
         }
-        if (job.stopped) return Looked(false)
-        // Voxy's trouble is not your map's, which still gets the tile.
-        if (plan == null) {
-            skipped = true
-            failed = true
+        val plans = LinkedHashMap<SyncedMod, List<SyncChunk>>()
+        var againAt = 0L
+        for (mod in job.far) {
+            if (!wantsTile(mod)) continue
+            val plan = planOf(mod)
+            if (job.stopped) return Looked(false)
+            // One mod's trouble is not your map's or another's, which still get the tile.
+            if (plan == null) {
+                skipped = true
+                failed = true
+                continue
+            }
+            againAt = maxOf(againAt, plan.againAt)
+            if (plan.chunks.isNotEmpty()) plans[mod] = plan.chunks
         }
-        val planned = plan?.chunks.orEmpty()
-        val againAt = plan?.againAt ?: 0L
+        if (job.stopped) return Looked(false)
+        val planned = plans.values.flatten()
 
         val wmPlanned = if (job.worldMapEnabled) planMap(job, candidates, forceNetwork, checkContentHash, nowMs) else emptyList()
 
         if (planned.isEmpty() && wmPlanned.isEmpty()) return Looked(!skipped, failed, againAt)
 
-        val allTileNewer = planned.all { it.action == VoxySyncPolicy.ChunkAction.REPLACE_IF_TILE_NEWER } &&
+        val allTileNewer = planned.all { it.action == SyncPolicy.ChunkAction.REPLACE_IF_TILE_NEWER } &&
             wmPlanned.isEmpty()
         if (!forceNetwork && !checkContentHash && allTileNewer) {
             val lastChecked = synchronized(job.checkedNotNewerSurface) { job.checkedNotNewerSurface[coord] }
             if (lastChecked != null && nowMs - lastChecked < RECHECK_VISITED_MS) return Looked(true)
         }
         val ims = if (!forceNetwork && !checkContentHash && allTileNewer) {
-            VoxySyncPolicy.ifModifiedSinceHeader(planned.minOfOrNull { it.seenMs } ?: 0L, job.blueMap.serverClockOffsetMs)
+            SyncPolicy.ifModifiedSinceHeader(planned.minOfOrNull { it.seenMs } ?: 0L, job.blueMap.serverClockOffsetMs)
         } else null
 
-        // For ground you explored, no tile kept from before you had been gone long enough.
-        val downloadedFrom = planned.maxOfOrNull {
-            if (it.action == VoxySyncPolicy.ChunkAction.REPLACE_IF_TILE_NEWER && it.seenMs > 0L && VoxySyncPolicy.isNewer(it.seenMs, 0L, changedAfter(it.pos), nowMs)) {
-                it.seenMs + VoxySyncPolicy.UNDATED_GRACE_MS
-            } else 0L
-        } ?: 0L
+        val downloadedFrom = SyncPolicy.downloadedFrom(planned, nowMs) { changedAfter(it) }
         fun fetchRecent(x: Int, z: Int, since: String?): FetchResult<DecodedSurface> {
             val reply = fetchTile(x, z, forceNetwork, since)
             return if (reply is FetchResult.Hit && reply.value.fetchedAt < downloadedFrom) fetchTile(x, z, true, null) else reply
@@ -162,7 +163,7 @@ internal object LiveSyncSurface {
         var anyApplied = false
         var settled = !skipped
         var refused = false
-        // A 500-block BlueMap tile can split a game chunk. Voxy and the map writer must use
+        // A 500-block BlueMap tile can split a game chunk. The far terrain mods and the map writer must use
         // the same fresh snapshots from every tile crossing that chunk.
         val snapshots = HashMap<Pair<Int, Int>, DecodedSurface?>()
         snapshots[tx to tz] = fetched
@@ -182,9 +183,9 @@ internal object LiveSyncSurface {
                 snapshot(x, z)
             }
 
-        if (planned.isNotEmpty() && builder != null && emptySection != null && voxyTarget != null) {
-            val written = job.voxy.ask {
-                LiveSyncVoxy.write(job, voxyTarget, planned, hires3d = false, emptySection, hashOf = { item ->
+        if (builder != null && emptySection != null) for ((mod, chunks) in plans) {
+            val written = mod.guard.ask {
+                LiveSyncFar.write(job, mod, chunks, hires3d = false, emptySection, hashOf = { item ->
                     val over = surfaceTiles(item.pos)
                     val changed = if (over.any { it.modifiedAtMs == 0L }) changedAfter(item.pos) else 0L
                     item.hashFromFlat(over.map { it.tile }, over.minOfOrNull { it.modifiedAtMs } ?: 0L, stage2Now, forceNetwork, changed)
@@ -194,7 +195,8 @@ internal object LiveSyncSurface {
             if (written == null) failed = true
             if (written?.any != false) anyApplied = true
             if (written?.settled != true) settled = false
-            refused = written?.settled == false
+            if (written?.settled == false) refused = true
+            againAt = maxOf(againAt, written?.againAt ?: 0L)
         }
 
         if (wmPlanned.isNotEmpty()) {
@@ -261,7 +263,7 @@ internal object LiveSyncSurface {
             val tiles = BlueMapPicture.tilesOver(item.pos.minBlockX, item.pos.minBlockZ, item.pos.maxBlockX, item.pos.maxBlockZ, tileSize)
             val complete = tiles.mapNotNull { (x, z) -> snapshot(x, z) }
             if (complete.size != tiles.size) continue
-            val hash24 = VoxySyncIndex.chunkHash24(complete.map { it.tile }, item.pos.x(), item.pos.z())
+            val hash24 = SyncIndex.chunkHash24(complete.map { it.tile }, item.pos.x(), item.pos.z())
             val mode = WorldMapSyncPolicy.resolveWrite(
                 action = item.action,
                 syncedPacked = item.syncedPacked,

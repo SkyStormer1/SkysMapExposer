@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.backups.xaero
 
+import com.skystormer.skysmapexposer.download.xaero.XaeroWait
 import com.skystormer.skysmapexposer.download.xaero.XaeroWriter
 import com.skystormer.skysmapexposer.backups.Backups
 import com.skystormer.skysmapexposer.backups.PutBackWatch
@@ -132,8 +133,8 @@ internal object XaeroRegionReturn {
             val (x, z) = Backups.regionOf(entry.removeSuffix(Backups.ABSENT)) ?: continue
             toLetGo += LetGo(dimension, x, z, batch, entry, putting)
         }
-        letGoSince = System.currentTimeMillis()
-        letGoLast = letGoSince
+        letGoSlow = XaeroWait(LET_GO_WAIT)
+        letGoStuck.startAgain()
         letGo()
     }
 
@@ -225,8 +226,12 @@ internal object XaeroRegionReturn {
     }
 
     private val toLetGo = ArrayDeque<LetGo>()
-    private var letGoSince = 0L
-    private var letGoLast = 0L
+
+    /** Until it is said that Xaero takes long; null once it was. */
+    private var letGoSlow: XaeroWait? = null
+
+    /** Starts again with each region let go of. */
+    private val letGoStuck = XaeroWait(LET_GO_GIVE_UP)
     private var notStayed = 0
     private const val LET_GO_WAIT = 30_000L
 
@@ -244,9 +249,9 @@ internal object XaeroRegionReturn {
         repeat(toLetGo.size) {
             if (System.nanoTime() > until) return@repeat
             val next = toLetGo.removeFirst()
-            if (next.reread()) letGoLast = System.currentTimeMillis() else toLetGo.addLast(next)
+            if (next.reread()) letGoStuck.startAgain() else toLetGo.addLast(next)
         }
-        if (toLetGo.isNotEmpty() && System.currentTimeMillis() - letGoLast > LET_GO_GIVE_UP) {
+        if (toLetGo.isNotEmpty() && letGoStuck.over) {
             Log.warn("Gave up on Xaero letting go of {} regions put back", toLetGo.size)
             notStayed += toLetGo.size
             toLetGo.clear()
@@ -258,8 +263,8 @@ internal object XaeroRegionReturn {
         if (toLetGo.isEmpty()) putting = null
         // Nothing else reads or writes them until then: Xaero would still give what was there before. Said once if it takes long.
         Backups.withdrawing = toLetGo.isNotEmpty()
-        if (Backups.withdrawing && letGoSince != 0L && System.currentTimeMillis() - letGoSince > LET_GO_WAIT) {
-            letGoSince = 0L
+        if (Backups.withdrawing && letGoSlow?.over == true) {
+            letGoSlow = null
             Log.warn("Xaero has not let go of {} regions put back, {}_{} the first", toLetGo.size, toLetGo.first().x, toLetGo.first().z)
             Ui.notice(Ui.text("skysmapexposer.edit.back_after_restart"))
         }

@@ -8,9 +8,11 @@ import com.skystormer.skysmapexposer.terrain.BuiltChunk
 import com.skystormer.skysmapexposer.terrain.FillEstimate
 import com.skystormer.skysmapexposer.terrain.FillJobs.FillJob
 import com.skystormer.skysmapexposer.terrain.FillTarget
-import com.skystormer.skysmapexposer.terrain.FlatRecord
-import com.skystormer.skysmapexposer.terrain.LiveCopy
-import com.skystormer.skysmapexposer.terrain.VoxyGuard
+import com.skystormer.skysmapexposer.terrain.Has
+import com.skystormer.skysmapexposer.terrain.SyncChunk
+import com.skystormer.skysmapexposer.terrain.SyncTarget
+import com.skystormer.skysmapexposer.terrain.Write
+import com.skystormer.skysmapexposer.terrain.SyncGuard
 import com.skystormer.skysmapexposer.terrain.LiveSyncLoop
 import com.skystormer.skysmapexposer.terrain.LiveSyncChecks
 import com.skystormer.skysmapexposer.terrain.LiveSync
@@ -20,13 +22,15 @@ import com.skystormer.skysmapexposer.terrain.LiveSyncJobs.LiveSyncJob
 import com.skystormer.skysmapexposer.terrain.LiveSyncTiles
 import com.skystormer.skysmapexposer.terrain.LiveSyncTools
 import com.skystormer.skysmapexposer.terrain.TerrainFill
-import com.skystormer.skysmapexposer.terrain.VoxySyncIndex
+import com.skystormer.skysmapexposer.terrain.SyncIndex
 import com.skystormer.skysmapexposer.terrain.BiomePicker
 import com.skystormer.skysmapexposer.terrain.ChunkRebuilder
+import com.skystormer.skysmapexposer.terrain.SyncPolicy
 import com.skystormer.skysmapexposer.terrain.FillDelivery
 import com.sun.net.httpserver.HttpServer
 import net.minecraft.core.registries.Registries
 import net.minecraft.world.level.ChunkPos
+import net.minecraft.world.level.chunk.LevelChunkSection
 import net.minecraft.world.level.biome.Biomes
 import net.minecraft.world.level.chunk.PalettedContainerFactory
 import org.junit.jupiter.api.AfterEach
@@ -99,7 +103,8 @@ class BlueMapTilesTest {
         TestGround.tileBytes((0 until 32 * 32).map { TestGround.top(it % 32, height, it / 32, "stone") }).also { answers[hiresPath(x, z)] = it }
 
     /** A mod with nothing yet, that live sync could keep up to date. */
-    private class Mod(override val flat: FlatRecord) : FillTarget, LiveCopy {
+    private inner class Mod : FillTarget {
+        val flat get() = game.records.dhFlat
         override val name = "Distant Horizons"
         val given = LinkedHashMap<ChunkPos, BuiltChunk>()
         var ended = false
@@ -112,8 +117,15 @@ class BlueMapTilesTest {
             ended = true
         }
 
-        override fun ours(positions: List<ChunkPos>): Set<ChunkPos> = given.keys.intersect(positions.toSet())
-        override fun replace(chunk: BuiltChunk, oldUntil: Long, canWrite: () -> Boolean) = LiveCopy.Written.NOT_OURS
+        override fun sync(session: Session, dimension: String) = object : SyncTarget {
+            override val name = this@Mod.name
+            override val records = session.records.syncOf(name)
+            override fun has(positions: List<ChunkPos>) = positions.map { if (it in given) Has.BLUEMAPS else Has.NOTHING }
+            override fun seenMillis(pos: ChunkPos, synced: Int) = 0L
+            override fun mayHoldReal(pos: ChunkPos, synced: Int) = false
+            override fun whole(chunk: BuiltChunk, planned: SyncChunk, emptySection: LevelChunkSection): Write? = null
+            override fun merged(chunk: BuiltChunk, planned: SyncChunk, canWrite: () -> Boolean): Write? = null
+        }
     }
 
     private val factory by lazy { PalettedContainerFactory.create(TestGround.registries) }
@@ -139,12 +151,14 @@ class BlueMapTilesTest {
     @Test
     fun `a flat fill builds all there is around you`() {
         for (x in -2..2) for (z in -2..2) flat(x, z, 20)
-        val mod = Mod(game.session.flatRecord)
+        val mod = Mod()
         val job = fill(Config.TerrainFillSource.SURFACE, 3, mod, game.target)
         TerrainFill.work(job)
         assertWent(job, mod)
         assertEquals(chunks(3), mod.given.keys)
         assertEquals(mapOf("Distant Horizons" to 49, "Voxy" to 49), job.sent.toMap())
+        val index = game.records.voxySyncIndex
+        for (x in -3..3) assertEquals(index.get(OVERWORLD, x, 0), game.records.dhSyncIndex.get(OVERWORLD, x, 0), "live sync goes on from the fill, for every mod")
         assertFalse(asked.any { "tiles/0" in it || it == "textures.json" })
         assertEquals(20, game.top(-40, 40))
     }
@@ -154,7 +168,7 @@ class BlueMapTilesTest {
         settings(flat = null)
         val bytes = HashMap<Pair<Int, Int>, ByteArray>()
         for (x in -1..1) for (z in -1..1) bytes[x to z] = hires(x, z, 24 + x)
-        val mod = Mod(game.session.flatRecord)
+        val mod = Mod()
         val job = fill(Config.TerrainFillSource.DETAILED_3D, 2, mod, game.target)
         TerrainFill.work(job)
         assertWent(job, mod)
@@ -164,9 +178,9 @@ class BlueMapTilesTest {
         for (x in -2..2) {
             assertEquals(24 + Math.floorDiv(x, 2), game.top(x * 16 + 5, 5))
             val packed = game.session.voxySyncIndex.get(OVERWORLD, x, 0)
-            assertTrue(VoxySyncIndex.isHires3d(packed))
+            assertTrue(SyncIndex.isHires3d(packed))
             val tile = bytes.getValue(Math.floorDiv(x, 2) to 0)
-            assertEquals(VoxySyncIndex.combineHashes24(intArrayOf(VoxySyncIndex.bytesHash24(tile))), VoxySyncIndex.hashOf(packed))
+            assertEquals(SyncIndex.combineHashes24(intArrayOf(SyncIndex.bytesHash24(tile))), SyncIndex.hashOf(packed))
         }
     }
 
@@ -176,7 +190,7 @@ class BlueMapTilesTest {
             hires(x, z, 24)
             flat(x, z, 24)
         }
-        val mod = Mod(game.session.flatRecord)
+        val mod = Mod()
         val job = fill(Config.TerrainFillSource.DETAILED_3D, 1, mod)
         TerrainFill.work(job)
         assertWent(job, mod)
@@ -197,7 +211,7 @@ class BlueMapTilesTest {
         flat(0, 0, 30, 500)
         flat(10, 0, 30, 500)
         for (x in 0..3) for (z in 0..3) hires(x, z, 24)
-        val mod = Mod(game.session.flatRecord)
+        val mod = Mod()
         val job = fill(Config.TerrainFillSource.HYBRID, 340, mod)
         TerrainFill.work(job)
         assertWent(job, mod)
@@ -219,12 +233,12 @@ class BlueMapTilesTest {
         hybridGround()
         // Under chunks 312 and 313, in the last piece of 3D ground, chunks 312 to 315. None over z 64 and on.
         for (z in 0..1) hires(156, z, 24)
-        val mod = Mod(game.session.flatRecord)
+        val mod = Mod()
         val job = fill(Config.TerrainFillSource.HYBRID, 340, mod, game.target)
         TerrainFill.work(job)
         assertWent(job, mod)
         game.settle()
-        fun is3d(x: Int, z: Int) = VoxySyncIndex.isHires3d(game.session.voxySyncIndex.get(OVERWORLD, x, z))
+        fun is3d(x: Int, z: Int) = SyncIndex.isHires3d(game.session.voxySyncIndex.get(OVERWORLD, x, z))
         for (z in 0..3) {
             for (x in 312..313) {
                 assertTrue(is3d(x, z), "$x $z")
@@ -252,7 +266,7 @@ class BlueMapTilesTest {
         for (x in 0..3) for (z in 0..3) hires(x, z, 24)
         val index = game.session.voxySyncIndex
         for (z in 0 until 50) index.put(OVERWORLD, 10_000, z, 7, 5, true)
-        val mod = Mod(game.session.flatRecord)
+        val mod = Mod()
         val job = fill(Config.TerrainFillSource.HYBRID, 20, mod, game.target)
         assertEquals(400_000, job.most3d)
         job.most3d = 50
@@ -261,7 +275,7 @@ class BlueMapTilesTest {
         game.settle()
         assertEquals((0..20).flatMap { x -> (0..20).map { z -> ChunkPos(x, z) } }.toSet(), mod.given.keys.toSet())
         assertEquals(30, game.top(5, 5))
-        assertFalse(VoxySyncIndex.isHires3d(index.get(OVERWORLD, 0, 0)))
+        assertFalse(SyncIndex.isHires3d(index.get(OVERWORLD, 0, 0)))
     }
 
     @Test
@@ -279,6 +293,12 @@ class BlueMapTilesTest {
         // One piece at a time, so the first tiles have come before the next are asked for.
         val plan = FillDelivery.collectPieceChunks(1 to 0, job, targetHires3d = true, allowQualityDowngrade = false, nowMs = System.currentTimeMillis())
         assertEquals(16, plan.chunks.size)
+        // One Voxy won't have still goes on record for the others that want it.
+        val pos = plan.chunks.first { plan.voxy.getValue(it).action != SyncPolicy.ChunkAction.FILL_EMPTY }
+        val others = Mod()
+        val both = FillDelivery.PiecePlan(chunks = arrayListOf(pos), wanted = hashMapOf(pos to mutableListOf(game.target, others)), voxy = hashMapOf(pos to plan.voxy.getValue(pos)))
+        assertEquals(mapOf(pos to 5), both.hashes { if (it.action == SyncPolicy.ChunkAction.FILL_EMPTY) 5 else null })
+        assertEquals(listOf<FillTarget>(others), both.wanted[pos])
         plan.leaveUndated()
         assertEquals((4..7).flatMap { x -> (2..3).map { ChunkPos(x, it) } }.toSet(), plan.chunks.toSet(), "only what Voxy has nothing for")
     }
@@ -288,7 +308,7 @@ class BlueMapTilesTest {
         settings(flat = null)
         for (x in -1..1) for (z in -1..1) hires(x, z, 24)
         answers[hiresPath(1, 1)] = 403
-        val mod = Mod(game.session.flatRecord)
+        val mod = Mod()
         val job = fill(Config.TerrainFillSource.DETAILED_3D, 2, mod)
         val run = thread { TerrainFill.work(job) }
         try {
@@ -341,8 +361,8 @@ class BlueMapTilesTest {
 
     private fun sync(source: Config.TerrainFillSource = Config.TerrainFillSource.HYBRID, map: Boolean = false): Pair<LiveSyncJob, LiveSyncTiles> {
         val job = LiveSyncJob(
-            game.session, OVERWORLD, "world", source, game.target, factory, TestGround.registries, plains, { 0x7F7F7F }, TestGround.blocks,
-            MIN_Y, HEIGHT, map, game.level, emptyList(), emptyList(), emptyList(), true,
+            game.session, OVERWORLD, "world", source, factory, TestGround.registries, plains, { 0x7F7F7F }, TestGround.blocks,
+            MIN_Y, HEIGHT, map, game.level, listOf("Voxy"), listOf(game.sync), emptyList(),
         )
         // Not all of the map: which tiles there are is looked up as it starts.
         LiveSync.syncRadius = 60
@@ -355,8 +375,9 @@ class BlueMapTilesTest {
     fun `live sync finds a Voxy that is there again, and fills what it missed`() {
         for (x in -2..1) for (z in -2..1) flat(x, z, 20)
         val (job, tiles) = sync(Config.TerrainFillSource.SURFACE)
-        val works = job.target
-        job.target = game.targetOf(5L)
+        val voxy = job.far.single()
+        val works = voxy.sync
+        voxy.sync = game.syncOf(5L)
         val tools = LiveSyncTools(job)
         val run = thread { runCatching { LiveSyncLoop(job, tools, tiles, LiveSyncChecks(job, tools, tiles)).run() } }
         fun until(what: () -> Boolean): Boolean {
@@ -366,13 +387,13 @@ class BlueMapTilesTest {
         }
         try {
             assertTrue(until { job.caughtUp })
-            assertTrue(run.isAlive && job.voxy.reopen && job.voxy.error != null)
+            assertTrue(run.isAlive && voxy.guard.reopen && voxy.guard.error != null)
             assertEquals(0, game.session.voxySyncIndex.count(OVERWORLD))
-            job.target = works
+            voxy.sync = works
             // Its pause is over.
-            val guard = VoxyGuard::class.java.getDeclaredField("pause").apply { isAccessible = true }.get(job.voxy)
+            val guard = SyncGuard::class.java.getDeclaredField("pause").apply { isAccessible = true }.get(voxy.guard)
             FailurePause::class.java.getDeclaredField("until").apply { isAccessible = true }.setLong(guard, System.nanoTime() - 1)
-            assertTrue(until { game.session.voxySyncIndex.count(OVERWORLD) > 0 && job.voxy.error == null })
+            assertTrue(until { game.session.voxySyncIndex.count(OVERWORLD) > 0 && voxy.guard.error == null })
         } finally {
             job.stopped = true
             run.interrupt()
@@ -398,22 +419,6 @@ class BlueMapTilesTest {
         }
         // More of them than are kept decoded.
         for (x in -2..1) for (z in -2..1) assertEquals(1, times(flatPath(x, z)), "$x $z")
-    }
-
-    @Test
-    fun `however many squares of a tile fail for Bobby or Distant Horizons, it is looked at again as soon as for one`() {
-        val (job, tiles) = sync()
-        val checks = LiveSyncChecks(job, LiveSyncTools(job), tiles)
-        fun wait() = checks.flatHeld.getValue(0 to 0) - System.currentTimeMillis()
-        repeat(7) { checks.holdFlat(0 to 0, again = true) }
-        assertTrue(wait() in 1L..60_000L)
-        // The next time around it fails again: only then is it left alone for longer.
-        checks.flatHeld.remove(0 to 0)
-        checks.copyHeld.remove(0 to 0)
-        repeat(7) { checks.holdFlat(0 to 0, again = true) }
-        assertTrue(wait() in 60_001L..120_000L)
-        checks.holdFlat(1 to 0, again = false)
-        assertFalse(1 to 0 in checks.flatHeld)
     }
 
     @Test
@@ -510,7 +515,7 @@ class BlueMapTilesTest {
         hires(0, 0, 20)
         val first = (tiles.fetchHiresTile(0, 0, forceNetwork = false, ifModifiedSince = null) as FetchResult.Hit).value
         assertEquals(true, job.hiresUndated)
-        assertEquals(VoxySyncIndex.bytesHash24(answers[hiresPath(0, 0)] as ByteArray), first.hash24)
+        assertEquals(SyncIndex.bytesHash24(answers[hiresPath(0, 0)] as ByteArray), first.hash24)
         assertSame(first, (tiles.fetchHiresTile(0, 0, forceNetwork = false, ifModifiedSince = null) as FetchResult.Hit).value)
         assertEquals(1, times(hiresPath(0, 0)))
         answers[hiresPath(0, 0)] = 304

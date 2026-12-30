@@ -414,6 +414,9 @@ object Backups {
     fun hasFirstCopy(into: Path, region: String): Boolean =
         Files.exists(into.resolve(region)) || Files.exists(into.resolve("$region$ABSENT"))
 
+    /** Whether a restore or a whole-map copy is at its files, and reads or notes whose land is whose. */
+    val usesNotes: Boolean get() = restoring || copying
+
     /** Why nothing may be written into a map while a restore or a whole-map copy holds it; null if neither does. */
     fun busyReason(): String? = when {
         restoring || withdrawing -> Ui.text("skysmapexposer.edit.restore_still_putting_regions")

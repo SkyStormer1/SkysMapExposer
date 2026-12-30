@@ -21,11 +21,12 @@ import java.util.concurrent.Executor
  *  - `-1` ([EXTERNAL]): Voxy already holds real/external terrain here (kept in memory only, never saved);
  *  - `> 0`: synced from BlueMap (`bit 30` set, `bit 29` = 3D PRBM quality, bits `24..28` = max occupied section offset, bits `0..23` = hash).
  */
-class VoxySyncIndex(
+class SyncIndex(
     folder: Path,
     io: Executor,
     prefix: String = "voxy-sync",
-) : ChunkRecord(folder, io, prefix, MAGIC, "Voxy sync") {
+    named: (String) -> String = { it },
+) : ChunkRecord(folder, io, prefix, MAGIC, "Voxy sync", named) {
 
     private val syncedCounts = ConcurrentHashMap<String, Int>()
     private val hires3dCounts = ConcurrentHashMap<String, Int>()
@@ -99,6 +100,21 @@ class VoxySyncIndex(
         return true
     }
 
+    /** How often [rewrite] was called. */
+    @Volatile var rewrites = 0
+        private set
+
+    /** Has [write] change what the mod has other than by live sync, as putting a copy back does: what live sync made ready from before is then not written. */
+    @Synchronized
+    fun rewrite(write: () -> Unit) {
+        try {
+            write()
+        } finally {
+            // Only now: whoever looks at the mod while this writes has the count from before, so what it saw is out of date.
+            rewrites++
+        }
+    }
+
     /** Coordinate the final ingest with real chunk visits and sync ownership changes. */
     internal fun ingestIfCurrent(
         visits: VisitLog,
@@ -123,7 +139,7 @@ class VoxySyncIndex(
     /** Whether the chunk is still as it was planned: not visited since (nor just now), and its record unchanged. */
     internal fun isCurrent(visits: VisitLog, dimension: String, pos: ChunkPos, expected: Int, seenAtPlanning: Long): Boolean {
         val seen = visits.lastSeenMillis(dimension, pos.x(), pos.z())
-        if (seen > seenAtPlanning || (seen > 0L && System.currentTimeMillis() - seen <= VoxySyncPolicy.SELF_VOXEL_GRACE_MS)) return false
+        if (seen > seenAtPlanning || (seen > 0L && System.currentTimeMillis() - seen <= SyncPolicy.SELF_VOXEL_GRACE_MS)) return false
         return get(dimension, pos.x(), pos.z()) == expected
     }
 
@@ -292,7 +308,7 @@ class VoxySyncIndex(
  * Pure decision rules for Voxy chunk priority (self-generated vs BlueMap voxels) and immediate
  * quality upgrades/downgrades. Kept free of Minecraft classes so it can be unit-tested directly.
  */
-object VoxySyncPolicy {
+object SyncPolicy {
 
     /**
      * Grace window after a player visits a chunk so delayed BlueMap tile renders flushed after
@@ -345,7 +361,7 @@ object VoxySyncPolicy {
         if (isLoadedNow) return ChunkAction.SKIP
         if (emptyInVoxy) return ChunkAction.FILL_EMPTY
         if (syncedPacked > 0) {
-            val existing3d = VoxySyncIndex.isHires3d(syncedPacked)
+            val existing3d = SyncIndex.isHires3d(syncedPacked)
             if (!existing3d && targetHires3d) return ChunkAction.REPLACE
             if (existing3d && !targetHires3d) return if (allowQualityDowngrade) ChunkAction.REPLACE else ChunkAction.SKIP
             return if (isLiveSse || checkContentHash) ChunkAction.REPLACE else ChunkAction.SKIP
@@ -378,9 +394,9 @@ object VoxySyncPolicy {
         ChunkAction.FILL_EMPTY -> true
         ChunkAction.REPLACE -> {
             if (syncedPacked > 0) {
-                val existing3d = VoxySyncIndex.isHires3d(syncedPacked)
+                val existing3d = SyncIndex.isHires3d(syncedPacked)
                 if (existing3d != targetHires3d) true
-                else VoxySyncIndex.hashOf(syncedPacked) != tileHash24
+                else SyncIndex.hashOf(syncedPacked) != tileHash24
             } else {
                 true
             }
@@ -399,6 +415,19 @@ object VoxySyncPolicy {
     fun isNewer(visitSeenMs: Long, tileModifiedMs: Long, changedAfterMs: Long, nowMs: Long): Boolean =
         tileModifiedMs > visitSeenMs + SELF_VOXEL_GRACE_MS ||
             changedAfterMs > 0L && visitSeenMs <= changedAfterMs && nowMs >= visitSeenMs + UNDATED_GRACE_MS
+
+    /**
+     * How new a far terrain mod's own ground is: when you had it loaded ([seenMs]) or the server sent it ([sentMs]), 0 for never.
+     * BlueMap can be [UNDATED_GRACE_MS] behind, so only what it draws later than that is surely newer than the server's copy.
+     */
+    fun seenOrSent(seenMs: Long, sentMs: Long): Long = maxOf(seenMs, if (sentMs == 0L) 0L else sentMs + UNDATED_GRACE_MS)
+
+    /** For ground you explored: a tile kept from before this is downloaded again, as you had not been gone long enough then. 0 if any will do. */
+    internal fun downloadedFrom(planned: List<SyncChunk>, nowMs: Long, changedAfter: (ChunkPos) -> Long): Long = planned.maxOfOrNull {
+        if (it.action == ChunkAction.REPLACE_IF_TILE_NEWER && it.seenMs > 0L && isNewer(it.seenMs, 0L, changedAfter(it.pos), nowMs)) {
+            it.seenMs + UNDATED_GRACE_MS
+        } else 0L
+    } ?: 0L
 
     /** When a tile without a date is worth another look, as only [UNDATED_GRACE_MS] speaks against it now; 0 if it is not. */
     fun lookAgainAt(visitSeenMs: Long, changedAfterMs: Long, nowMs: Long): Long =

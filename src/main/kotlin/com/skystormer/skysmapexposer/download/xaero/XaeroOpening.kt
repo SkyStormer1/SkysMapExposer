@@ -6,10 +6,10 @@ import java.nio.file.Path
 
 /**
  * Region ([x], [z]) of cave [layer], whose files are in [folder], as something Xaero is asked to load ([XaeroWriter.loaded]) and
- * given [wait] milliseconds for, from [since] on. What comes of it when that is over is up to whoever asks. Client thread.
+ * given [wait] for. What comes of it when that is over is up to whoever asks. Client thread.
  */
 internal class XaeroOpening(
-    private val folder: Path, private val layer: Int, val x: Int, val z: Int, private val wait: Long, private var since: Long = System.currentTimeMillis(),
+    private val folder: Path, private val layer: Int, val x: Int, val z: Int, private val wait: XaeroWait,
 ) {
     /** The region, once Xaero has it loaded; asks for it until then. */
     fun loaded(processor: MapProcessor): MapRegion? = XaeroWriter.loaded(processor, folder, x, z, layer)
@@ -18,12 +18,10 @@ internal class XaeroOpening(
     fun held(processor: MapProcessor): MapRegion? = processor.getLeafMapRegion(layer, x, z, false)
 
     /** Whether Xaero has had all the time it is given. */
-    fun late(now: Long): Boolean = now - since > wait
+    val late: Boolean get() = wait.over
 
-    /** Gives Xaero its time from [now] on. */
-    fun startAgain(now: Long) {
-        since = now
-    }
+    /** Gives Xaero its time from now on. */
+    fun startAgain() = wait.startAgain()
 
     /**
      * Given up on before it loaded: its "being written" mark taken back, so that if Xaero loads it later it neither keeps

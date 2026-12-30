@@ -1,18 +1,23 @@
 package com.skystormer.skysmapexposer
 
+import com.skystormer.skysmapexposer.biomes.journeymap.JourneyMapImportedBiomes
 import com.skystormer.skysmapexposer.backups.MapHome
 import com.skystormer.skysmapexposer.backups.NotedFolder
 import com.skystormer.skysmapexposer.overlay.VisitLog
 import com.skystormer.skysmapexposer.terrain.DhGround
+import com.skystormer.skysmapexposer.terrain.DhInLine
 import com.skystormer.skysmapexposer.terrain.FarWorlds
 import com.skystormer.skysmapexposer.terrain.FlatRecord
 import com.skystormer.skysmapexposer.terrain.VoxyInLine
-import com.skystormer.skysmapexposer.terrain.VoxySyncIndex
+import com.skystormer.skysmapexposer.terrain.SyncIndex
+import com.skystormer.skysmapexposer.terrain.SyncRecords
 import com.skystormer.skysmapexposer.terrain.seenByYou
+import net.minecraft.world.level.ChunkPos
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
@@ -25,44 +30,51 @@ import java.util.concurrent.atomic.AtomicInteger
  * `reload`) takes them over as they are, so nothing noted is lost, and a fill or a download that goes on
  * from before still notes into what is used now. Kept on every multiplayer server, with a BlueMap or without
  * ([current]), so setting one up later finds them there.
+ *
+ * A server can have several worlds with the same dimensions. [worlds] has the dimensions that are in another one than the
+ * main one, and which ([Worlds.others]): those have files of their own, beside the main world's, whose names are as they always were. It never changes in
+ * one of these, so whoever holds one goes on noting for the world it began in.
  */
-class ServerRecords(val folder: Path) {
+class ServerRecords(val folder: Path, val worlds: Map<String, String> = emptyMap()) {
+
+    /** What [dimension] is called in the names of files kept for the world this is about: just the dimension in the main one. */
+    fun key(dimension: String): String = keyOf(dimension, worlds[dimension])
 
     /** Saves only, so leaving waits for nothing else ([close]). */
     val io: ExecutorService = Executors.newSingleThreadExecutor(daemonThreads("SkysMapExposer IO"))
 
     /** When you last had each chunk loaded. */
-    val visits = VisitLog(folder, io)
+    val visits = VisitLog(folder, io, named = ::key)
 
     /** When a download last wrote a guessed biome into each chunk ([com.skystormer.skysmapexposer.biomes.DownloadedGuesses]). */
-    val guessedBiomes = VisitLog(folder, io, "guessed-biomes")
+    val guessedBiomes = VisitLog(folder, io, "guessed-biomes", named = ::key)
 
     /** When BlueMap was last written into each chunk of your map ([com.skystormer.skysmapexposer.download.DownloadedGround]). */
-    val downloadedGround = VisitLog(folder, io, "downloaded-ground", startFrom = guessedBiomes)
+    val downloadedGround = VisitLog(folder, io, "downloaded-ground", startFrom = guessedBiomes, named = ::key)
 
     /**
      * The minute the game last let go of a chunk with a download's land on your map that your map never drew itself
      * ([leftUndrawn]). You were there, but nothing of what you saw is on the map.
      */
-    val neverDrawn = VisitLog(folder, io, "never-drawn")
-    val voxySyncIndex = VoxySyncIndex(folder, io)
+    val neverDrawn = VisitLog(folder, io, "never-drawn", named = ::key)
+    val voxySyncIndex = SyncIndex(folder, io, named = ::key)
 
     /** Chunks synced from BlueMap on top of ground you explored, so later updates keep what is under it. */
-    val keptGround = VisitLog(folder, io, "voxy-kept")
+    val keptGround = VisitLog(folder, io, "voxy-kept", named = ::key)
 
     /** When the server last sent each chunk for Voxy itself ([com.skystormer.skysmapexposer.terrain.ServerSideChunks]). */
-    val servedGround = VisitLog(folder, io, "voxy-served")
+    val servedGround = VisitLog(folder, io, "voxy-served", named = ::key)
 
     /**
      * The second the server's copy of each chunk is from, for Voxy and for Distant Horizons, which don't keep it
      * themselves. Negative for a chunk of nothing but air. 1 for a chunk that was given but maybe not taken in.
      */
-    val voxyServed = VisitLog(folder, io, "voxy-served-time")
-    val dhServed = VisitLog(folder, io, "dh-served-time")
+    val voxyServed = VisitLog(folder, io, "voxy-served-time", named = ::key)
+    val dhServed = VisitLog(folder, io, "dh-served-time", named = ::key)
 
     /** Which of the server's worlds the records above are about, for each chunk. */
-    private val voxyWorldLog = VisitLog(folder, io, "voxy-world")
-    private val dhWorldLog = VisitLog(folder, io, "dh-world")
+    private val voxyWorldLog = VisitLog(folder, io, "voxy-world", named = ::key)
+    private val dhWorldLog = VisitLog(folder, io, "dh-world", named = ::key)
     val voxyWorlds = FarWorlds(voxyWorldLog)
     val dhWorlds = FarWorlds(dhWorldLog)
 
@@ -70,8 +82,8 @@ class ServerRecords(val folder: Path) {
      * The land from the server on your map ([com.skystormer.skysmapexposer.serverdata.ServerGround]): the second the server's
      * copy of each chunk is from, negative if its biomes are not sure, and the minute it was written there.
      */
-    val mapServed = VisitLog(folder, io, "map-served-time")
-    val mapServedAt = VisitLog(folder, io, "map-served")
+    val mapServed = VisitLog(folder, io, "map-served-time", named = ::key)
+    val mapServedAt = VisitLog(folder, io, "map-served", named = ::key)
 
     /**
      * The server's chunks kept for the layers of a dimension with a ceiling ([com.skystormer.skysmapexposer.serverdata.LayerLand]):
@@ -86,8 +98,8 @@ class ServerRecords(val folder: Path) {
      * and negative where not, or where the file doesn't say. [LAND_SHOWN] where Bobby showed your map land from BlueMap, and
      * [LAND_BEFORE] where your map had land of its own before Bobby showed it the server's.
      */
-    val givenLand = VisitLog(folder, io, "given-land")
-    val worldMapSyncIndex = VoxySyncIndex(folder, io, prefix = "worldmap-sync")
+    val givenLand = VisitLog(folder, io, "given-land", named = ::key)
+    val worldMapSyncIndex = SyncIndex(folder, io, prefix = "worldmap-sync", named = ::key)
 
     /**
      * For each map: the minute land that is not yours was last written into each of its chunks. The other records are for
@@ -131,15 +143,75 @@ class ServerRecords(val folder: Path) {
     private fun hasRegions(map: Path): Boolean =
         Files.isDirectory(map) && Files.newDirectoryStream(map, "*.{zip,png}").use { it.iterator().hasNext() }
 
-    val flatRecord = FlatRecord(folder, io)
-    val bobbyFlat = FlatRecord(folder, io, "bobby-flat")
-    val dhFlat = FlatRecord(folder, io, "dh-flat")
+    val flatRecord = FlatRecord(folder, io, named = ::key)
+    val bobbyFlat = FlatRecord(folder, io, "bobby-flat", ::key)
+    val dhFlat = FlatRecord(folder, io, "dh-flat", ::key)
+
+    /** As [voxySyncIndex], for Bobby and Distant Horizons. */
+    val bobbySyncIndex = SyncIndex(folder, io, "bobby-sync", ::key)
+    val dhSyncIndex = SyncIndex(folder, io, "dh-sync", ::key)
+
+    /** What live sync keeps for far terrain mod [name], as it is called in the settings. */
+    fun syncOf(name: String): SyncRecords = when (name) {
+        "Voxy" -> SyncRecords(voxySyncIndex, flatRecord)
+        "Bobby" -> SyncRecords(bobbySyncIndex, bobbyFlat)
+        else -> SyncRecords(dhSyncIndex, dhFlat)
+    }
 
     /** The same for your map, but only where it has land from the server. */
-    val mapFlat = FlatRecord(folder, io, "map-flat")
+    val mapFlat = FlatRecord(folder, io, "map-flat", ::key)
 
     /** The chunks this mod gave Distant Horizons. */
-    val dhGround = DhGround(folder, io)
+    val dhGround = DhGround(folder, io, ::key)
+
+    /** Those it may not have taken in yet. */
+    val dhInLine = DhInLine()
+
+    /** Those with files for each world. The others go by the map they are about, which each world has its own of. */
+    private val byWorld: List<WorldRecord>
+        get() = whose.filter { it !== layerLand && it !== layerLandAt && it !in written.values }.filterIsInstance<WorldRecord>() + listOf(flatRecord, bobbyFlat, dhFlat, mapFlat, dhGround)
+
+    /**
+     * Another world of [dimension] that you were in before worlds were told apart: what was noted there is among the main
+     * world's. So its own start as a copy of those, or land you explored in it would count as nobody's. Before any of these is
+     * read, with the main world's all saved. What is there already stays, unless the last time was [cutShort]. Whether all of it could be copied; if not, these are not to be used.
+     */
+    fun startFromMain(dimension: String, cutShort: Boolean = false): Boolean {
+        made.clear()
+        if (dimension !in worlds) return true
+        return try {
+            // Those of the main world must all be in their files, or some would be older than others.
+            if (!allSaved(folder)) throw java.io.IOException("the main world's are still being saved")
+            val pairs = byWorld.flatMap { it.filesOf(dimension) } + JourneyMapImportedBiomes.filesFor(folder, dimension, key(dimension))
+            for ((from, to) in pairs) {
+                if (Files.notExists(from)) {
+                    // Of the start that was cut short: what the main world has saved whole since would be read with it.
+                    if (cutShort) Files.deleteIfExists(to)
+                    continue
+                }
+                if (Files.exists(to) && !cutShort) continue
+                SafeFiles.copyWhole(from, to) { java.io.IOException("${from.fileName} was cut short") }
+                made.add(to)
+            }
+            true
+        } catch (e: Exception) {
+            Log.warn("Could not start the notes of another world of {}: {}", dimension, e.toString())
+            dropStart()
+            false
+        }
+    }
+
+    /** What the last [startFromMain] copied. */
+    private val made = ArrayList<Path>()
+
+    /** The copies [startFromMain] just made are its own from now on. */
+    fun keepStart() = made.clear()
+
+    /** Takes the copies [startFromMain] just made away again, before anything of them is read. */
+    fun dropStart() {
+        made.forEach { runCatching { Files.deleteIfExists(it) } }
+        made.clear()
+    }
 
     /** The game has the server's own chunk there, just [arrived] or about to go: you are there, and it is nobody else's ground now. */
     fun sawReal(dimension: String, chunkX: Int, chunkZ: Int, minute: Int, arrived: Boolean) {
@@ -147,6 +219,8 @@ class ServerRecords(val folder: Path) {
         // Your map has the game's own biomes there now: no longer a download's guess, so off the record.
         if (arrived) guessedBiomes.forget(dimension, chunkX, chunkZ)
         voxySyncIndex.remove(dimension, chunkX, chunkZ)
+        bobbySyncIndex.remove(dimension, chunkX, chunkZ)
+        dhSyncIndex.remove(dimension, chunkX, chunkZ)
         worldMapSyncIndex.remove(dimension, chunkX, chunkZ)
         downloadedGround.forget(dimension, chunkX, chunkZ)
         neverDrawn.forget(dimension, chunkX, chunkZ)
@@ -216,12 +290,25 @@ class ServerRecords(val folder: Path) {
         if (lost.isNotEmpty()) Log.info("{} chunks given to Voxy may not have been taken in: looked at again next time", lost.size)
     }
 
+    /** The same for Distant Horizons ([DhInLine]), as these notes are closed. */
+    fun doubtDhInLine() {
+        val lost = dhInLine.leave().entries.sumOf { (dimension, chunks) -> chunks.count { (pos, chunk) -> doubtDh(dimension, pos, chunk) } }
+        if (lost > 0) Log.info("{} chunks given to Distant Horizons may not have been taken in: looked at again next time", lost)
+    }
+
+    /** Distant Horizons may never have taken in what it was [given] at [pos]: looked at again. */
+    internal fun doubtDh(dimension: String, pos: ChunkPos, given: DhInLine.Given): Boolean {
+        if (!dhSyncIndex.doubt(dimension, pos.x(), pos.z(), given.record)) return false
+        dhFlat.lookAgain(dimension, pos.minBlockX..pos.maxBlockX, pos.minBlockZ..pos.maxBlockZ, given.at)
+        return true
+    }
+
     /**
      * The records that say whose land is where. First those that say a chunk may be yours, then those that say it is not.
      * Taken from the last to the first and written from the first to the last ([saveTogether]).
      */
     private val whose: List<SavedRecord>
-        get() = listOf(visits, givenLand, keptGround, guessedBiomes, servedGround, voxyServed, dhServed, mapServed, mapServedAt, downloadedGround, neverDrawn, voxySyncIndex, worldMapSyncIndex, voxyWorldLog, dhWorldLog, layerLand, layerLandAt) + written.values
+        get() = listOf(visits, givenLand, keptGround, guessedBiomes, servedGround, voxyServed, dhServed, mapServed, mapServedAt, downloadedGround, neverDrawn, voxySyncIndex, bobbySyncIndex, dhSyncIndex, worldMapSyncIndex, voxyWorldLog, dhWorldLog, layerLand, layerLandAt) + written.values
 
     /**
      * Saves what is new in them, every 20 seconds and on changing dimension. Else a crash could leave land you just visited on your map, and a
@@ -238,8 +325,9 @@ class ServerRecords(val folder: Path) {
     /** Both records together, the kept ground first: without it the index alone would call explored ground BlueMap's. */
     fun saveVoxySync() = saveTogether(listOf(keptGround, servedGround, voxyServed, voxySyncIndex, voxyWorldLog))
 
-    /** What live sync knows of the ground this mod filled in Bobby and Distant Horizons. */
-    fun saveCopies() {
+    /** What live sync knows of Bobby and Distant Horizons. */
+    fun saveOthers() {
+        saveTogether(listOf(bobbySyncIndex, dhSyncIndex))
         dhGround.save()
         saveTogether(listOf(dhServed, dhWorldLog))
         bobbyFlat.save()
@@ -264,7 +352,7 @@ class ServerRecords(val folder: Path) {
         saveTogether(whose)
         mapFlat.save()
         flatRecord.save()
-        saveCopies()
+        saveOthers()
     }
 
     /**
@@ -276,9 +364,20 @@ class ServerRecords(val folder: Path) {
         (listOf(givenLand, guessedBiomes, mapServed, mapServedAt, downloadedGround, neverDrawn, worldMapSyncIndex) + written.values).forEach { it.takeAll().forEach { write -> write() } }
     }
 
+    /**
+     * Something is still being written that [saveLate] is to save once these are closed: opening them anew waits for that
+     * too ([allSaved]), or it would be written over with what they were. To be called once it is done. Client thread.
+     */
+    fun expectLate(): () -> Unit {
+        val done = CountDownLatch(1)
+        saving += Saving(folder) { done.await(minOf(it, SAVE_WAIT_S), TimeUnit.SECONDS) }
+        return done::countDown
+    }
+
     /** You left a server with no BlueMap, or its settings changed ([restarting]), with [handOver] still on it. A [Session] sees to this itself. */
     internal fun end(restarting: Boolean, handOver: Boolean) {
         if (!restarting) Log.guarded("Could not note what Voxy had not taken in yet") { doubtInLine() }
+        if (!handOver) Log.guarded("Could not note what Distant Horizons had not taken in yet") { doubtDhInLine() }
         Log.guarded("Could not save this server's records") { save() }
         if (handOver) handOver() else close()
     }
@@ -297,6 +396,7 @@ class ServerRecords(val folder: Path) {
 
     /** Takes no more saves, and waits a moment for those under way: they run on a daemon thread, which the game quitting would stop part way. */
     fun close() {
+        saving += Saving(folder) { io.awaitTermination(it, TimeUnit.SECONDS) }
         io.shutdown() // not Now: let the last saves finish
         try {
             if (!io.awaitTermination(SAVE_WAIT_S, TimeUnit.SECONDS)) tooSlow()
@@ -312,6 +412,18 @@ class ServerRecords(val folder: Path) {
         @Volatile var current: ServerRecords? = null
             internal set
 
+        /** Saves to [folder] still under way of records that were closed: [ended] waits for them up to so many seconds, and says whether they are done. */
+        private class Saving(val folder: Path, val ended: (seconds: Long) -> Boolean)
+
+        /** Client thread. */
+        private val saving = ArrayList<Saving>()
+
+        /** Whether all that was closed is in its files in [folder], waited for up to [seconds]. */
+        internal fun allSaved(folder: Path, seconds: Long = SAVE_WAIT_S): Boolean {
+            saving.removeAll { it.ended(0L) }
+            return saving.filter { it.folder == folder }.all { it.ended(seconds) }
+        }
+
         private const val MAPS = "maps-since.properties"
 
         /** In [givenLand]: there was land on your map already that nothing says whose it is, so it counts as yours. */
@@ -322,6 +434,9 @@ class ServerRecords(val folder: Path) {
 
         /** Whether a value of [givenLand] says the land is a friend's. */
         fun isFriends(given: Int): Boolean = given != 0 && given != LAND_BEFORE && given != LAND_SHOWN
+
+        /** [key] for [world] of [dimension], null for the main one. */
+        internal fun keyOf(dimension: String, world: String?): String = if (world == null) dimension else "$dimension@${shortName(world)}"
 
         /** Asked for every chunk that is written. */
         private val keys = ConcurrentHashMap<Path, String>()
@@ -334,7 +449,7 @@ class ServerRecords(val folder: Path) {
 
         private fun fullKey(map: Path): String = shortName(map.toAbsolutePath().normalize().toString())
 
-        private fun shortName(text: String): String =
+        internal fun shortName(text: String): String =
             MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).take(8).joinToString("") { "%02x".format(it) }
 
         /** How long leaving or starting again waits for the last saves. */

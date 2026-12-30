@@ -40,18 +40,18 @@ internal object LiveSyncArea {
         return job.mods.any { range.coversSome(it, job.dimension, (tx * tileSize) shr 4, (tz * tileSize) shr 4, (tx * tileSize + tileSize - 1) shr 4, (tz * tileSize + tileSize - 1) shr 4) }
     }
 
-    /** Whether Voxy has a chunk from BlueMap's 3D tiles in square [cell] of flat tile ([tx], [tz]). */
-    internal fun has3dGround(job: LiveSyncJob, tx: Int, tz: Int, tileSize: Int, cell: Int): Boolean {
+    /** Whether [mod] has a chunk from BlueMap's 3D tiles in square [cell] of flat tile ([tx], [tz]). */
+    internal fun has3dGround(job: LiveSyncJob, mod: SyncedMod, tx: Int, tz: Int, tileSize: Int, cell: Int): Boolean {
         val (x, z) = FlatRecord.blocks(tx, tz, tileSize, cell)
-        return CopySync.chunksOver(x, z).any { VoxySyncIndex.isHires3d(job.session.voxySyncIndex.get(job.dimension, it.x(), it.z())) }
+        return FlatRecord.chunksOver(x, z).any { SyncIndex.isHires3d(mod.index.get(job.dimension, it.x(), it.z())) }
     }
 
     /** Whether you were in a chunk under a flat tile's square, not loaded now, by [until] at the latest and not since. */
-    internal fun hasOlderVisit(job: LiveSyncJob, tx: Int, tz: Int, tileSize: Int, cell: Int, until: Long): Boolean {
+    internal fun hasOlderVisit(job: LiveSyncJob, mod: SyncedMod, tx: Int, tz: Int, tileSize: Int, cell: Int, until: Long): Boolean {
         val (x, z) = FlatRecord.blocks(tx, tz, tileSize, cell)
-        return CopySync.chunksOver(x, z).any {
-            job.session.voxySyncIndex.get(job.dimension, it.x(), it.z()) <= 0 &&
-                job.session.seenInVoxyMillis(job.dimension, it.x(), it.z()) in 1L..until && !loadedForSync(job.dimension, it.x(), it.z())
+        return FlatRecord.chunksOver(x, z).any {
+            val synced = mod.index.get(job.dimension, it.x(), it.z())
+            synced <= 0 && mod.sync.seenMillis(it, synced) in 1L..until && !loadedForSync(job.dimension, it.x(), it.z())
         }
     }
 

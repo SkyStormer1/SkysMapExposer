@@ -52,9 +52,10 @@ internal object XaeroLiveSync {
         /** Asked of Xaero and not loaded yet, or not written into: to be let go of if it is not needed after all ([releaseUntouched]). */
         var asked: MapRegion? = null
         var tileChunkPos = 0
-        var writtenAt = 0L
+        /** Set once all is written, while Xaero prepares its cache. */
+        var cache: XaeroWait? = null
         val since = System.currentTimeMillis()
-        val opening = XaeroOpening(folder, patch.layer, patch.regionX, patch.regionZ, LOAD_WAIT, since)
+        val opening = XaeroOpening(folder, patch.layer, patch.regionX, patch.regionZ, XaeroWait(LOAD_WAIT))
         val tally = XaeroWriter.Tally()
         val synced = BitSet(LivePatch.CHUNKS_PER_REGION)
         val external = BitSet(LivePatch.CHUNKS_PER_REGION)
@@ -161,8 +162,7 @@ internal object XaeroLiveSync {
     }
 
     private fun tickInner() {
-        val now = System.currentTimeMillis()
-        saves.look(now)
+        saves.look()
 
         val minecraft = Minecraft.getInstance()
         val owner = LiveCopies.owner()
@@ -238,13 +238,13 @@ internal object XaeroLiveSync {
                 }
             }
             // Loading the region is timed from here, not from the start of the copy.
-            current.opening.startAgain(now)
+            current.opening.startAgain()
         }
 
         val region = current.region ?: current.opening.loaded(processor)
         if (region == null) {
             current.asked = current.opening.held(processor)
-            if (current.opening.late(now)) {
+            if (current.opening.late) {
                 Log.warn("Worldmap live sync: Xaero did not load region {}_{} within {} s", current.patch.regionX, current.patch.regionZ, LOAD_WAIT / 1000)
                 stop(putBack = true, failed = true)
             }
@@ -284,10 +284,10 @@ internal object XaeroLiveSync {
 
         if (current.tileChunkPos >= current.tileChunks.size) {
             if (current.tally.newChunks + current.tally.replacedChunks > 0) {
-                if (current.writtenAt == 0L) current.writtenAt = now
+                val cache = current.cache ?: XaeroWait(CACHE_PREPARE_WAIT).also { current.cache = it }
                 // Let Xaero upload only the modified tile chunks and mark the region's cache prepared
                 // before triggering save, so MapSaveLoad never calls requestRefresh on all 64 chunks.
-                if (!XaeroWriter.liveCacheReady(region) && now - current.writtenAt < CACHE_PREPARE_WAIT) return
+                if (!XaeroWriter.liveCacheReady(region) && !cache.over) return
                 Session.current?.let { XaeroWriter.rememberGaps(it, current.patch.dimension, current.patch.layer, region) }
                 save(current, region)
             } else if (XaeroWriter.saveFailed(region)) {
@@ -350,7 +350,7 @@ internal object XaeroLiveSync {
         val region = current.region ?: current.asked ?: return
         if (current.tally.newChunks + current.tally.replacedChunks == 0) {
             XaeroWriter.release(region)
-        } else if (current.writtenAt != 0L) {
+        } else if (current.cache != null) {
             XaeroWriter.finishLive(region)
         }
     }

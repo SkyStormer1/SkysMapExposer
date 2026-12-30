@@ -52,10 +52,10 @@ internal object FillDelivery {
                     val hash = hashes[chunk.pos] ?: continue
                     // Record index ownership only when Voxy accepted every section.
                     val accepted = progress.use(target, nowIn()) {
-                        target.deliver(job.session, job.dimension, chunk, planned, hash, is3d, job.makers.emptySection,
+                        target.sync(job.session, job.dimension).deliver(job.session.visits, job.dimension, chunk, planned, hash, is3d, job.makers.emptySection,
                             canStillIngest = { !job.cancelled && !loadedForFill(job.dimension, chunk.pos.x(), chunk.pos.z()) },
                         )
-                    } == true
+                    } == Delivered.TAKEN
                     if (accepted) went(job, target, chunk.pos, is3d)
                 } else {
                     val form = made[target]
@@ -67,7 +67,14 @@ internal object FillDelivery {
                         FillTarget.giveUnlessSeen(
                             visits, { target.askFirst(chunk, form) },
                             { visits.seenSince(job.dimension, x, z, plan.at) || loadedForFill(job.dimension, x, z) || ServerData.sentDuringFill(job.dimension, x, z) },
-                        ) { target.accept(chunk, form) }
+                        ) {
+                            target.accept(chunk, form)
+                            // For live sync, which goes on from here. Now, or it could be noted after the real chunk came.
+                            val hash = hashes[chunk.pos]
+                            if (hash != null && target.noted(chunk.pos, form, SyncIndex.pack(hash, chunk.maxOccupiedSection, is3d))) {
+                                job.session.records.syncOf(target.name).index.put(job.dimension, x, z, hash, chunk.maxOccupiedSection, is3d)
+                            }
+                        }
                     } == true
                     if (ok) went(job, target, chunk.pos, is3d)
                 }
@@ -120,8 +127,8 @@ internal object FillDelivery {
                     val mask = columns[column] ?: progress.use(target, nowIn()) { target.wantsSectionColumn(column.first, column.second) } ?: continue
                     columns[column] = mask
                     val synced = job.session.voxySyncIndex.get(job.dimension, x, z)
-                    val planned = VoxyChunk.plan(job.session, job.dimension, pos, synced, VoxyTarget.isEmptyIn(mask, pos), targetHires3d, allowQualityDowngrade && piece !in job.pieces3d, nowMs)
-                    if (planned.action != VoxySyncPolicy.ChunkAction.SKIP) {
+                    val planned = SyncChunk.plan(job.session, job.dimension, pos, synced, job.session.seenInVoxyMillis(job.dimension, x, z), VoxyTarget.isEmptyIn(mask, pos), targetHires3d, allowQualityDowngrade && piece !in job.pieces3d, nowMs)
+                    if (planned.action != SyncPolicy.ChunkAction.SKIP) {
                         wanting += target
                         plan.voxy[pos] = planned
                     }
@@ -147,9 +154,9 @@ internal object FillDelivery {
 
     internal fun ifModifiedSinceForTile(overlapping: List<ChunkPos>, plan: PiecePlan, clockOffsetMs: Long?): String? {
         if (overlapping.isEmpty()) return null
-        if (overlapping.any { plan.voxy[it]?.action != VoxySyncPolicy.ChunkAction.REPLACE_IF_TILE_NEWER }) return null
+        if (overlapping.any { plan.voxy[it]?.action != SyncPolicy.ChunkAction.REPLACE_IF_TILE_NEWER }) return null
         val minSeen = overlapping.minOf { plan.voxy[it]?.seenMs ?: 0L }
-        return VoxySyncPolicy.ifModifiedSinceHeader(minSeen, clockOffsetMs)
+        return SyncPolicy.ifModifiedSinceHeader(minSeen, clockOffsetMs)
     }
 
     internal class PiecePlan(
@@ -158,7 +165,7 @@ internal object FillDelivery {
         val chunks: ArrayList<ChunkPos> = ArrayList(BATCH * BATCH),
         val wanted: HashMap<ChunkPos, MutableList<FillTarget>> = HashMap(),
         /** Those of [chunks] that are for Voxy, and what may be done there. */
-        val voxy: HashMap<ChunkPos, VoxyChunk> = HashMap(),
+        val voxy: HashMap<ChunkPos, SyncChunk> = HashMap(),
     ) {
         /**
          * Leaves out the chunks under the [failed] tiles, as [tilesOver] says which those are. They wait for the next try or, after
@@ -170,21 +177,23 @@ internal object FillDelivery {
 
         /**
          * Leaves out the chunks that only a tile with a date can be proven newer for, on a BlueMap that gives none: ground you
-         * explored. Their tiles would be downloaded to be thrown away ([VoxySyncPolicy.shouldApplyTile]).
+         * explored. Their tiles would be downloaded to be thrown away ([SyncPolicy.shouldApplyTile]).
          */
         fun leaveUndated() {
-            for (pos in chunks) if (voxy[pos]?.action == VoxySyncPolicy.ChunkAction.REPLACE_IF_TILE_NEWER) wanted[pos]?.removeAll { it is VoxyTarget }
+            for (pos in chunks) if (voxy[pos]?.action == SyncPolicy.ChunkAction.REPLACE_IF_TILE_NEWER) wanted[pos]?.removeAll { it is VoxyTarget }
             chunks.removeAll { wanted[it].isNullOrEmpty() }
         }
 
-        /** What BlueMap has for each chunk that is for Voxy, by [hashOf]. One that gives null is not for Voxy after all. */
-        fun hashes(hashOf: (VoxyChunk) -> Int?): Map<ChunkPos, Int> {
+        /** What BlueMap has for each chunk, by [hashOf]. One that gives null is not for Voxy after all. */
+        fun hashes(hashOf: (SyncChunk) -> Int?): Map<ChunkPos, Int> {
             val hashes = HashMap<ChunkPos, Int>()
             for (pos in chunks) {
                 val targets = wanted[pos] ?: continue
-                if (targets.none { it is VoxyTarget }) continue
-                val hash = hashOf(voxy[pos] ?: continue)
-                if (hash == null) targets.removeAll { it is VoxyTarget } else hashes[pos] = hash
+                var hash = voxy[pos]?.takeIf { targets.any { it is VoxyTarget } }?.let(hashOf)
+                if (hash == null) targets.removeAll { it is VoxyTarget }
+                // The others only get a chunk where they have nothing.
+                if (hash == null && targets.isNotEmpty()) hash = hashOf(SyncChunk(pos, SyncPolicy.ChunkAction.FILL_EMPTY, 0, 0L))
+                if (hash != null) hashes[pos] = hash
             }
             return hashes
         }

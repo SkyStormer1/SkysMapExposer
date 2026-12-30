@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.backups.journeymap
 
+import com.skystormer.skysmapexposer.Worlds
 import net.minecraft.client.Minecraft
 import com.skystormer.skysmapexposer.MapExposerClient
 import com.skystormer.skysmapexposer.backups.MapHome
@@ -148,7 +149,7 @@ object JourneyMapBackups {
                 Backups.withdrawing = true
                 val noted = noteFor(root ?: before.parent, preview, restored.before, entries, since)
                 // You left, or a network moved you to another server, while its files were still going back.
-                val gone = left || root != Backups.backupRoot()
+                val gone = left || root != Backups.backupRoot() || !Worlds.isHere(dimension, folder)
                 // Not the biomes of the server you are on now: the rest is done when you are back ([lookAfter]).
                 val biomes = if (isDay && !gone) JourneyMapImportedBiomes.folder(dimension) else null
                 if (gone) lookAfter(noted)
@@ -168,7 +169,7 @@ object JourneyMapBackups {
                         }
                         val wrong = settle(preview.target, preview.batch, before, entries, SETTLE_ROUNDS, here)
                         // Else it is looked after for longer, with its note ([lookAfter]).
-                        if (over(noted)) PutBackWatch.forget(noted.root)
+                        if (over(noted)) PutBackWatch.forget(noted)
                         if (wrong > 0) {
                             Log.warn("{} regions of JourneyMap's map did not stay as they were put back", wrong)
                             Ui.notice(Ui.text("skysmapexposer.edit.did_not_stay_journeymap"))
@@ -193,13 +194,15 @@ object JourneyMapBackups {
         val target = noted.target
         val before = noted.before ?: return true
         val until = System.currentTimeMillis() + WORLD_WAIT_MS
-        // The world may not be there yet as you join.
-        while (onClient { Minecraft.getInstance().level == null }) {
+        // The world may not be there yet as you join, or not known which of the server's it is.
+        while (onClient { Minecraft.getInstance().level == null || Worlds.waiting }) {
             if (left || System.currentTimeMillis() > until) return false
             Thread.sleep(250)
         }
+        // In another world its notes are not to be had: the next time you are in that one. All asked at once, as you may change world in between.
         val (place, biomes, records) = onClient {
-            Triple(JourneyMapCacheFiles.placeOf(target.dimensionId, target.folder.parent), JourneyMapImportedBiomes.folder(target.dimensionId), ServerRecords.current)
+            if (Worlds.waiting || !Worlds.isHere(target.dimensionId, target.folder)) Triple(null, null, null)
+            else Triple(JourneyMapCacheFiles.placeOf(target.dimensionId, target.folder.parent), JourneyMapImportedBiomes.folder(target.dimensionId), ServerRecords.current)
         }
         if (left || place == null || biomes == null || records == null) return false
         val regions = noted.regions()

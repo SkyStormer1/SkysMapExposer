@@ -194,6 +194,7 @@ internal class DhLand(
         records.dhServed.note(dimension, x, z, GIVEN)
         records.dhWorlds.note(dimension, x, z, dh.worldId)
         records.dhGround.forget(dimension, x, z)
+        records.dhSyncIndex.remove(dimension, x, z)
         dh.giveSent(prepared)
         given[pos] = Given(dh.hashOfPrepared(prepared), chunk.time.toInt() * if (chunk.allAir) -1 else 1, System.currentTimeMillis())
         inLine++

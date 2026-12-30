@@ -3,6 +3,7 @@ package com.skystormer.skysmapexposer.sharing.xaero
 import com.skystormer.skysmapexposer.backups.xaero.XaeroBackups
 import com.skystormer.skysmapexposer.backups.VisitedLand
 import com.skystormer.skysmapexposer.ServerRecords
+import com.skystormer.skysmapexposer.download.xaero.XaeroWait
 import com.skystormer.skysmapexposer.download.xaero.XaeroWriter
 import com.skystormer.skysmapexposer.Log
 import com.skystormer.skysmapexposer.overlay.MapAge
@@ -136,7 +137,7 @@ object XaeroTerrainFormat {
             private set
         private val pending = ArrayDeque<Pair<Int, Int>>()
         private var collector: Collector? = null
-        private var regionSince = 0L
+        private val regionWait = XaeroWait(LOAD_WAIT)
         /** How far into a region it has read, for one it has not finished. */
         private val reading = HashMap<Pair<Int, Int>, Int>()
         /** Regions it has asked Xaero to load and not yet let go of ([XaeroWriter.release]). */
@@ -156,10 +157,9 @@ object XaeroTerrainFormat {
             val collector = collector ?: run {
                 pending.clear()
                 pending.addAll(regions)
-                regionSince = System.currentTimeMillis()
+                regionWait.startAgain()
                 TerrainBody(part) { x, z -> VisitedLand.exploredForFile(ServerRecords.current, dimensionId, x, z) }.also { it.age = age; collector = it }
             }
-            val now = System.currentTimeMillis()
             val deadline = System.nanoTime() + budget
             for ((rx, rz) in pending.take(REGIONS_AT_ONCE)) {
                 val region = XaeroWriter.loaded(processor, folder, rx, rz, layer)
@@ -169,7 +169,7 @@ object XaeroTerrainFormat {
                 }
                 asked[rx to rz] = region
                 val next = synchronized(region) { collector.read(region, rx, rz, reading[rx to rz] ?: 0, deadline) }
-                regionSince = now
+                regionWait.startAgain()
                 if (next >= 0) {
                     reading[rx to rz] = next
                     return Step.Waiting
@@ -181,11 +181,11 @@ object XaeroTerrainFormat {
                 if (System.nanoTime() > deadline) break
             }
             if (pending.isNotEmpty()) {
-                if (now - regionSince > LOAD_WAIT) {
+                if (regionWait.over) {
                     val (rx, rz) = pending.removeFirst()
                     asked.remove(rx to rz)?.let(XaeroWriter::release)
                     skippedRegions++
-                    regionSince = now
+                    regionWait.startAgain()
                     Log.warn("Sharing: Xaero did not load region {}_{} within {} s; left it out", rx, rz, LOAD_WAIT / 1000)
                 }
                 return Step.Waiting

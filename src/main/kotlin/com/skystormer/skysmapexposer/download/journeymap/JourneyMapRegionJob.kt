@@ -236,6 +236,7 @@ internal object JourneyMapRegionJob {
         // Writes already handed over finish; what they changed shows when you come back. They hand
         // the chunk cache their columns: only after them is it closed, what it has written, and its thread ended.
         if (!running.closing) {
+            val saved = running.records?.expectLate()
             running.writer.close {
                 // What the game thread did not get to: the lamps and records of what is in the files now. A
                 // region JourneyMap held is not: it was never handed what changed.
@@ -244,6 +245,7 @@ internal object JourneyMapRegionJob {
                     if (done.before == null && done.failed == null) Log.guarded("Could not note a region written while leaving") { done.edit.wrote?.invoke() }
                 }
                 Log.guarded("Could not save what was written while leaving") { running.records?.saveLate() }
+                saved?.invoke()
                 running.cache?.close { chunks -> if (chunks > 0) Log.info("{}: {} chunks kept in JourneyMap's chunk cache before leaving", running.title, chunks) }
                 Log.guarded("Could not note the download you left for undo", noted)
             }
