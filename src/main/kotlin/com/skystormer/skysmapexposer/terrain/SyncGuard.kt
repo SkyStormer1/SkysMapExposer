@@ -17,7 +17,9 @@ internal class SyncGuard(
 ) {
     private val pause = FailurePause(LIMIT, FIRST_PAUSE_NS, LONGEST_PAUSE_NS, clock)
     private var warned = 0
-    private var leftAlone = false
+    /** Whether it is left alone now. Once it is back, all it missed is looked for ([isBack]). */
+    var leftAlone = false
+        private set
 
     /** What is wrong with it now, or null. Any thread. */
     @Volatile var error: String? = null

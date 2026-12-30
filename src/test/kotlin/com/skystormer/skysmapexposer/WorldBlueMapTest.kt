@@ -139,4 +139,11 @@ class WorldBlueMapTest {
         // The BlueMap was found from the other world: the main one has none yet.
         assertTrue(WorldPrompt.isUnset(server("http://b/", emptyMap(), worlds = mapOf(b to main)), null))
     }
+
+    @Test
+    fun `there is a BlueMap to share only where the main world has a map`() {
+        assertTrue(WorldPrompt.hasMaps(main))
+        assertFalse(WorldPrompt.hasMaps(main.onlyFor(b)), "it was found from another world")
+        assertFalse(WorldPrompt.hasMaps(server("http://a/", mapOf(over to " "))))
+    }
 }

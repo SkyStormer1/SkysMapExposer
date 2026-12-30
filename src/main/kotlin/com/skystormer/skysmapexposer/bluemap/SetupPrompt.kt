@@ -10,7 +10,9 @@ import com.skystormer.skysmapexposer.background
 import com.skystormer.skysmapexposer.gui.SettingsScreen
 import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.screens.PauseScreen
+import net.minecraft.client.multiplayer.ClientLevel
 import net.minecraft.network.chat.Component
+import java.lang.ref.WeakReference
 import java.net.InetSocketAddress
 import java.util.UUID
 
@@ -38,6 +40,9 @@ object SetupPrompt {
 
         /** The world you were in when [found] was offered, by its name in the settings: it is not another's to link. */
         var offeredIn: String? = null
+
+        /** Where you were then, if it was not known yet which world that is. */
+        var offeredAt: WeakReference<ClientLevel>? = null
         /** Whether [found]'s live player list has you: false says it could not be confirmed as this server's. */
         var listsYou: Boolean? = null
     }
@@ -121,6 +126,7 @@ object SetupPrompt {
 
     private fun offer(visit: Visit, found: BlueMapDiscovery.Found) {
         visit.offeredIn = Worlds.here()
+        visit.offeredAt = if (Worlds.waiting) WeakReference(Minecraft.getInstance().level) else null
         Ui.notice(
             Component.translatable(
                 if (visit.listsYou == false) "skysmapexposer.chat.bluemap_found_unconfirmed" else "skysmapexposer.chat.bluemap_found",
@@ -153,7 +159,9 @@ object SetupPrompt {
         val server = Config.Server(listOf(offer.address), found.url.toString(), found.maps, Config.Server.OFF_AT_FIRST)
         // Found from another world than the main one, it is that one's.
         val world = Worlds.here()
-        if (world != offer.offeredIn) return Ui.text("skysmapexposer.chat.found_in_other_world")
+        // Offered before it was known which world this is: good for whichever it turned out to be, if you have not left it since.
+        val sameWorld = offer.offeredAt?.let { it.get() === Minecraft.getInstance().level } ?: (world == offer.offeredIn)
+        if (!sameWorld) return Ui.text("skysmapexposer.chat.found_in_other_world")
         val linked = if (world == null) server else server.onlyFor(world)
         if (!Config.saveServers(Config.servers + linked)) return Ui.text("skysmapexposer.chat.setup_save_failed")
         left()

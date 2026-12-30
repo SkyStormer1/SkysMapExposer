@@ -88,7 +88,12 @@ internal object JourneyMapLiveSync {
         copied = null
         // Those of the server you are still on are noted at the next tick.
         val left = written.filter { !it.patch.isCurrent && written.remove(it) }
-        if (left.isNotEmpty()) writer.aside("Could not note what was written while leaving") { left.forEach(::noteLate) }
+        if (left.isEmpty()) return
+        val saved = left.mapNotNull { it.patch.records }.distinct().map { it.expectLate() }
+        writer.aside("Could not note what was written while leaving") {
+            left.forEach(::noteLate)
+            saved.forEach { it() }
+        }
     }
 
     /** Notes what was written for a server you have left. On [writer], and never waits for the next server's ticks. */

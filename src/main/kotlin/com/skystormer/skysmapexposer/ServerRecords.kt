@@ -17,6 +17,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
@@ -363,6 +364,16 @@ class ServerRecords(val folder: Path, val worlds: Map<String, String> = emptyMap
         (listOf(givenLand, guessedBiomes, mapServed, mapServedAt, downloadedGround, neverDrawn, worldMapSyncIndex) + written.values).forEach { it.takeAll().forEach { write -> write() } }
     }
 
+    /**
+     * Something is still being written that [saveLate] is to save once these are closed: opening them anew waits for that
+     * too ([allSaved]), or it would be written over with what they were. To be called once it is done. Client thread.
+     */
+    fun expectLate(): () -> Unit {
+        val done = CountDownLatch(1)
+        saving += Saving(folder) { done.await(minOf(it, SAVE_WAIT_S), TimeUnit.SECONDS) }
+        return done::countDown
+    }
+
     /** You left a server with no BlueMap, or its settings changed ([restarting]), with [handOver] still on it. A [Session] sees to this itself. */
     internal fun end(restarting: Boolean, handOver: Boolean) {
         if (!restarting) Log.guarded("Could not note what Voxy had not taken in yet") { doubtInLine() }
@@ -385,7 +396,7 @@ class ServerRecords(val folder: Path, val worlds: Map<String, String> = emptyMap
 
     /** Takes no more saves, and waits a moment for those under way: they run on a daemon thread, which the game quitting would stop part way. */
     fun close() {
-        saving += folder to io
+        saving += Saving(folder) { io.awaitTermination(it, TimeUnit.SECONDS) }
         io.shutdown() // not Now: let the last saves finish
         try {
             if (!io.awaitTermination(SAVE_WAIT_S, TimeUnit.SECONDS)) tooSlow()
@@ -401,13 +412,16 @@ class ServerRecords(val folder: Path, val worlds: Map<String, String> = emptyMap
         @Volatile var current: ServerRecords? = null
             internal set
 
-        /** The saves still under way of those that were closed, with the folder they go to. Client thread. */
-        private val saving = ArrayList<Pair<Path, ExecutorService>>()
+        /** Saves to [folder] still under way of records that were closed: [ended] waits for them up to so many seconds, and says whether they are done. */
+        private class Saving(val folder: Path, val ended: (seconds: Long) -> Boolean)
+
+        /** Client thread. */
+        private val saving = ArrayList<Saving>()
 
         /** Whether all that was closed is in its files in [folder], waited for up to [seconds]. */
         internal fun allSaved(folder: Path, seconds: Long = SAVE_WAIT_S): Boolean {
-            saving.removeAll { (_, io) -> io.isTerminated }
-            return saving.filter { it.first == folder }.all { (_, io) -> io.awaitTermination(seconds, TimeUnit.SECONDS) }
+            saving.removeAll { it.ended(0L) }
+            return saving.filter { it.folder == folder }.all { it.ended(seconds) }
         }
 
         private const val MAPS = "maps-since.properties"

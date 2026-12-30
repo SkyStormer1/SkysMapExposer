@@ -63,8 +63,10 @@ internal class BobbySync(
 
     override fun mayHoldReal(pos: ChunkPos, synced: Int): Boolean = looked(listOf(pos)).single().held.origin.let { it != Origin.NOTHING && it != Origin.BLUEMAP }
 
-    override fun whole(chunk: BuiltChunk, planned: SyncChunk, emptySection: LevelChunkSection): Write {
+    override fun whole(chunk: BuiltChunk, planned: SyncChunk, emptySection: LevelChunkSection): Write? {
         val tag = bobby.tag(chunk)
+        // Looked at again right before: the server may have sent it since it was planned, or a copy was put back.
+        if (mayHoldReal(chunk.pos, planned.synced)) return null
         return Write.Ready {
             if (isOutdated) return@Ready false
             bobby.accept(chunk, tag)

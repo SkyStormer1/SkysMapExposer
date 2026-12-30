@@ -60,19 +60,12 @@ object MapSkip {
     @JvmStatic
     fun skips(chunk: Any?): Boolean {
         if (chunk !is LevelChunk || !MapExposerClient.isBobbyChunk(chunk)) return false
-        // It is asked again later, when it is known which world this is.
-        if (isAnothers(chunk)) return true
-        val note = notes[chunk]
-        if (!ServerData.onMaps && skips(bobbys = true, bobbyTells) { note?.servers == true }) return true
+        if (hides(chunk)) return true
         val records = ServerRecords.current ?: return false
-        if (note == null) return false
-        // Far terrain takes up what BlueMap shows there, your map only if you let it (live sync's own setting for it).
-        if (note.yours) return true
-        val dimension = MapExposerClient.dimensionOf(chunk.level)
-        val (x, z) = chunk.pos.x() to chunk.pos.z()
-        // Your map has the server's land there already, which is better. Its real biomes would turn into guesses again.
-        if (!note.servers && ServerGround.isServers(records, dimension, x, z)) return true
+        val note = notes[chunk] ?: return false
         if (!note.offered) {
+            val dimension = MapExposerClient.dimensionOf(chunk.level)
+            val (x, z) = chunk.pos.x() to chunk.pos.z()
             note.offered = true
             val map = shown?.takeIf { it.level === chunk.level }?.folder
             if (note.servers) ServerGround.noteOffered(records, dimension, x, z, map)
@@ -82,6 +75,21 @@ object MapSkip {
             }
         }
         return false
+    }
+
+    /** What [skips] answers, with nothing noted: for chunks that are only looked at beside the one to be drawn. */
+    private fun hides(chunk: LevelChunk): Boolean {
+        if (!MapExposerClient.isBobbyChunk(chunk)) return false
+        // It is asked again later, when it is known which world this is.
+        if (isAnothers(chunk)) return true
+        val note = notes[chunk]
+        if (!ServerData.onMaps && skips(bobbys = true, bobbyTells) { note?.servers == true }) return true
+        val records = ServerRecords.current ?: return false
+        if (note == null) return false
+        // Far terrain takes up what BlueMap shows there, your map only if you let it (live sync's own setting for it).
+        if (note.yours) return true
+        // Your map has the server's land there already, which is better. Its real biomes would turn into guesses again.
+        return !note.servers && ServerGround.isServers(records, MapExposerClient.dimensionOf(chunk.level), chunk.pos.x(), chunk.pos.z())
     }
 
     /**
@@ -142,7 +150,7 @@ object MapSkip {
         val real = synchronized(reals) { reals.getOrPut(chunk) { Real(null, null) } }
         if (real.drawn) return
         val (x, z) = chunk.pos.x() to chunk.pos.z()
-        if (around && (-1..1).any { dz -> (-1..1).any { dx -> chunk.level.getChunk(x + dx, z + dz, ChunkStatus.FULL, false).let { it == null || it is LevelChunk && isAnothers(it) } } }) return
+        if (around && (-1..1).any { dz -> (-1..1).any { dx -> chunk.level.getChunk(x + dx, z + dz, ChunkStatus.FULL, false).let { it == null || it is LevelChunk && hides(it) } } }) return
         real.drawn = true
         if (real.gone) real.records?.drawnLate(dimensionOf(chunk), x, z)
     }

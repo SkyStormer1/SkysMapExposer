@@ -10,6 +10,7 @@ import com.skystormer.skysmapexposer.ServerRecords
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.background
 import com.skystormer.skysmapexposer.orConfirmed
+import com.skystormer.skysmapexposer.orConfirmedFor
 import com.skystormer.skysmapexposer.string
 import com.skystormer.skysmapexposer.overlay.ClearRules
 import com.skystormer.skysmapexposer.download.MapLayers
@@ -63,8 +64,8 @@ object BackupCommands {
                         .then(ClientCommands.literal("yes").executes { Ui.reply(it, BackupLimit.agree()) })
                         .then(ClientCommands.literal("none").executes { Ui.reply(it, BackupLimit.keepAll()) })),
             )
-            .then(ClientCommands.literal("undo").orConfirmed { it, confirmed -> undo(it, redo = false, confirmed) })
-            .then(ClientCommands.literal("redo").orConfirmed { it, confirmed -> undo(it, redo = true, confirmed) })
+            .then(ClientCommands.literal("undo").orConfirmedFor { it, confirmed, copy -> undo(it, redo = false, confirmed, copy) })
+            .then(ClientCommands.literal("redo").orConfirmedFor { it, confirmed, copy -> undo(it, redo = true, confirmed, copy) })
             .then(
                 ClientCommands.literal("restore")
                     .executes { restore(it, newest(), plain = true, confirmed = false) }
@@ -345,8 +346,9 @@ object BackupCommands {
         root ?: return
         val history = history(root)
         // By the world it was made in, not the one you may be in by now.
-        val world = worldOf(root, extension, batch)
-        val here = { step: UndoHistory.Step -> Worlds.current?.several != true || world == null || step.next?.let { worldOf(root, extension, it) }.let { it == null || it == world } }
+        val inThisOne = isHere(root)
+        val world = if (inThisOne(UndoHistory.Step(extension, what, batch))) null else worldOf(root, extension, batch)
+        val here = if (world == null) inThisOne else { step -> step.next?.let { worldOf(root, extension, it) }.let { it == null || it == world } }
         // With its time, so two of the same kind can be told apart.
         history.changed(extension, Ui.text("skysmapexposer.backup.what_at", what, java.time.LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm"))), batch, keepRedo, here)
         save(root, history)
@@ -434,11 +436,11 @@ object BackupCommands {
         }
     }
 
-    /** `undo` takes back the last change to this map, `redo` puts back the last one undone: what it would do, with a button; [confirmed], does it. */
-    private fun undo(context: CommandContext<FabricClientCommandSource>, redo: Boolean, confirmed: Boolean): Int {
+    /** `undo` takes back the last change to this map, `redo` puts back the last one undone: what it would do, with a button; [confirmed], does it, if [copy] is the one it is about or is not said. */
+    private fun undo(context: CommandContext<FabricClientCommandSource>, redo: Boolean, confirmed: Boolean, copy: String?): Int {
         next(redo) { next ->
             when (next) {
-                is Next.Can -> undo(context, next, redo, confirmed)
+                is Next.Can -> undo(context, next, redo, confirmed, copy)
                 is Next.Cannot -> {
                     next.never?.let { (history, step) ->
                         history.drop(step)
@@ -455,19 +457,19 @@ object BackupCommands {
     /** The copy that the question asked last was about. */
     private var asked: String? = null
 
-    private fun undo(context: CommandContext<FabricClientCommandSource>, next: Next.Can, redo: Boolean, sure: Boolean) {
+    private fun undo(context: CommandContext<FabricClientCommandSource>, next: Next.Can, redo: Boolean, sure: Boolean, copy: String?) {
         val adapter = MapMods.adapter ?: return
         val (history, step, preview, plan) = next
         val root = preview.batch.parent
         val where = Ui.nameOf(preview.target.dimensionId)
-        // A yes to a question about another change, as you went to another of the server's worlds since, is none to this one.
-        val confirmed = sure && asked.let { it == null || it == preview.name }
+        // A yes to a question about another change, as you went to another of the server's worlds since, is none to this one. A button says which it was.
+        val confirmed = sure && (copy ?: asked).let { it == null || it == preview.name }
         asked = if (confirmed) null else preview.name
         if (!confirmed) {
             val title = Ui.text(if (redo) "skysmapexposer.backup.redo" else "skysmapexposer.backup.undo")
             context.source.sendFeedback(
                 Component.literal(Ui.text("skysmapexposer.backup.undo_ask", title, step.what, where, plan.describe(redo)))
-                    .append(ChatButton.of("[$title]", "/mapexposer ${if (redo) "redo" else "undo"} confirm", Ui.text("skysmapexposer.backup.now", title)))
+                    .append(ChatButton.of("[$title]", "/mapexposer ${if (redo) "redo" else "undo"} confirm ${preview.name}", Ui.text("skysmapexposer.backup.now", title)))
             )
             return
         }

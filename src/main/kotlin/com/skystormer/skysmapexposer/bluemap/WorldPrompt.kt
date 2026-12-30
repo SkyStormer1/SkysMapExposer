@@ -54,7 +54,7 @@ object WorldPrompt {
         val new = Line(address, world)
         line = new
         val buttons = listOfNotNull(
-            world?.let { ChatButton.of(Ui.text("skysmapexposer.chat.world_same"), "/mapexposer setup same ${new.token}", Ui.text("skysmapexposer.chat.world_same_tip")) },
+            world?.takeIf { hasMaps(server) }?.let { ChatButton.of(Ui.text("skysmapexposer.chat.world_same"), "/mapexposer setup same ${new.token}", Ui.text("skysmapexposer.chat.world_same_tip")) },
             ChatButton.of(Ui.text("skysmapexposer.chat.set_up"), "/mapexposer setup", Ui.text("skysmapexposer.chat.world_set_up_tip")),
             ChatButton.of(Ui.text("skysmapexposer.chat.not_this_world"), "/mapexposer setup notworld ${new.token}", Ui.text("skysmapexposer.chat.not_this_world_tip")),
         )
@@ -65,6 +65,9 @@ object WorldPrompt {
     /** Whether [world] of [server] has nothing set. The main one (null) only where the BlueMap was found from another world. */
     internal fun isUnset(server: Config.Server, world: String?): Boolean =
         if (world != null) world !in server.worlds else server.worlds.isNotEmpty() && server.maps.isEmpty()
+
+    /** Whether the main world of [server] has a map another could use too. Not where the BlueMap was found from another world. */
+    internal fun hasMaps(server: Config.Server): Boolean = server.maps.values.any { it.isNotBlank() }
 
     /** What [world] of the server at [address] is called among [Config.setupDeclined]. */
     private fun keyOf(address: String, world: String?): String = "${Config.normalise(address)} ${world ?: "main"}"
@@ -79,7 +82,7 @@ object WorldPrompt {
         val said = lineFor(token) ?: return Ui.text("skysmapexposer.chat.setup_expired")
         val server = Config.serverFor(said.address)
         val world = said.world
-        if (server == null || world == null || !isUnset(server, world)) return Ui.text("skysmapexposer.chat.setup_expired")
+        if (server == null || world == null || !isUnset(server, world) || !hasMaps(server)) return Ui.text("skysmapexposer.chat.setup_expired")
         val same = Config.Server(emptyList(), server.url, server.maps, server.off, server.coverBefore)
         if (!Config.saveServers(Config.servers.map { if (it === server) server.with(world, same) else it })) return Ui.text("skysmapexposer.chat.setup_save_failed")
         line = null

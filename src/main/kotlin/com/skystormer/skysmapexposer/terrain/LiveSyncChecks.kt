@@ -125,6 +125,12 @@ internal class LiveSyncChecks(private val job: LiveSyncJob, tools: LiveSyncTools
         for (mod in job.far) if (!job.stopped) compareFlat(mod, tx, tz, flat)
     }
 
+    /** [mod] could not say what it has under flat [tile]: compared again in a while, or once the mod is back if it is left alone. */
+    private fun askAgain(mod: SyncedMod, tile: Pair<Int, Int>) {
+        flatLeft += tile
+        if (!mod.guard.leftAlone) flatHeld.putIfAbsent(tile, System.currentTimeMillis() + ASK_AGAIN_MS)
+    }
+
     private fun compareFlat(mod: SyncedMod, tx: Int, tz: Int, flat: LiveSyncJobs.DecodedSurface) {
         val hashes = FlatRecord.hashes(flat.tile)
         val record = mod.flat
@@ -134,10 +140,7 @@ internal class LiveSyncChecks(private val job: LiveSyncJob, tools: LiveSyncTools
         if (differing.isEmpty()) return
         val under = differing.keys.flatMap { FlatRecord.chunksIn(tx, tz, tileSize, it) }.distinct().filterNot { loadedForSync(job.dimension, it.x(), it.z()) }
         // Not known whose it is, or not yet: the record stays as it is.
-        if (mod.guard.ask({ false }) { LiveSyncFar.learn(job, mod, under) } == null) {
-            flatLeft += tx to tz
-            return
-        }
+        if (mod.guard.ask({ false }) { LiveSyncFar.learn(job, mod, under) } == null) return askAgain(mod, tx to tz)
         val in3d = in3dRange(tx, tz)
         val explored3d = exploredIn3d(mod, tx, tz)
         val fromFlat = HashMap<Int, Long>()
@@ -145,7 +148,8 @@ internal class LiveSyncChecks(private val job: LiveSyncJob, tools: LiveSyncTools
             // A date says more than the record does.
             val changedAfter = if (known > 0L && flat.modifiedAtMs == 0L) known + SyncPolicy.KNOWN_SLACK_MS else 0L
             val blueMaps = has3dGround(job, mod, tx, tz, tileSize, cell)
-            val explored = changedAfter > 0L && hasOlderVisit(job, mod, tx, tz, tileSize, cell, changedAfter)
+            val explored = changedAfter > 0L &&
+                mod.guard.ask({ false }) { hasOlderVisit(job, mod, tx, tz, tileSize, cell, changedAfter) } ?: return askAgain(mod, tx to tz)
             if (explored && !explored3d) fromFlat[cell] = changedAfter
             if (in3d && (blueMaps || (explored && explored3d))) {
                 changedCells.removeIf { it.mod === mod && it.tx == tx && it.tz == tz && it.cell == cell }
@@ -169,6 +173,10 @@ internal class LiveSyncChecks(private val job: LiveSyncJob, tools: LiveSyncTools
         if (detailed == null) return emptyList()
         val radius = HybridCore.within(job.source, syncRadius)
         return buildSurfaceSpiral(tiles.rendered, tileSize, playerChunkX, playerChunkZ, radius)
+    }
+
+    private companion object {
+        const val ASK_AGAIN_MS = 30_000L
     }
 }
 

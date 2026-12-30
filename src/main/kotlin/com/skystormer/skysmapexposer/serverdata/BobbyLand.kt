@@ -91,7 +91,8 @@ internal class BobbyLand(
         if (closed || !mayWrite()) return true
         // Without room for a copy your land stays as it is.
         if (yours != null && !keep(chunk.pos, yours)) return true
-        storage.save(chunk.pos, tag)
+        // What live sync made ready for it from before is not written over this.
+        records.bobbySyncIndex.rewrite { storage.save(chunk.pos, tag) }
         records.bobbySyncIndex.remove(MapExposerClient.dimensionOf(level), chunk.pos.x(), chunk.pos.z())
         if (saved.incrementAndGet() % WRITTEN_EVERY == 0) {
             // Only to wait for. One failed write, maybe not even ours, must not stop everything after it.

@@ -180,7 +180,11 @@ object XaeroRegionJob {
             val active = left.active?.takeIf { it.changed.any && it.cache == null }
             active?.pixels?.let { written ->
                 Log.guarded("Could not note a region written while leaving") { noteBiomes(left, written, reached(active.most)) }
-                background("SkysMapExposer late notes") { Log.guarded("Could not save what was written while leaving") { left.records?.saveLate() } }
+                val saved = left.records?.expectLate()
+                background("SkysMapExposer late notes") {
+                    Log.guarded("Could not save what was written while leaving") { left.records?.saveLate() }
+                    saved?.invoke()
+                }
             }
             Log.guarded("Could not note the download you left for undo", left.whenLeft())
         }

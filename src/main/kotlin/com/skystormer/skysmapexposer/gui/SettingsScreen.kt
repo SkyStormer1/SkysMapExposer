@@ -181,7 +181,9 @@ object SettingsScreen {
                 .setErrorSupplier { problem(SettingsCheck.Field.ADDRESS) }
                 .build()
 
-            private val url: StringListEntry = entries.startStrField(Component.translatable("skysmapexposer.settings.bluemap_address"), server?.url ?: main?.url?.value ?: "")
+            private val urlAtFirst: String = server?.url ?: main?.url?.value ?: ""
+
+            private val url: StringListEntry = entries.startStrField(Component.translatable("skysmapexposer.settings.bluemap_address"), urlAtFirst)
                 .setTooltip(*tip("skysmapexposer.settings.web_address_servers_bluemap"))
                 .setErrorSupplier { problem(SettingsCheck.Field.URL) }
                 .build()
@@ -252,10 +254,11 @@ object SettingsScreen {
             /**
              * Neither address typed, or a new entry still holding only the address it was started with
              * for the server you are on: not saved, and no reason to hold Save back, so the rest of the
-             * settings can be saved on a server with no BlueMap.
+             * settings can be saved on a server with no BlueMap. Another world with no map, and the address it was
+             * started with or its server's, has nothing set either.
              */
             val empty: Boolean get() =
-                if (main != null) url.value.isBlank() || (server == null && maps.values.all { it.first.value.isBlank() } && cleanUrl.url == main.cleanUrl.url)
+                if (main != null) url.value.isBlank() || (server == null && maps.values.all { it.first.value.isBlank() } && (url.value == urlAtFirst || cleanUrl.url == main.cleanUrl.url))
                 else url.value.isBlank() && (typedAddresses.isEmpty() || (server == null && addresses.value.trim() == newAddress.trim()))
 
             private fun problem(field: SettingsCheck.Field): Optional<Component> {
@@ -362,7 +365,8 @@ object SettingsScreen {
                         if (found != asked) url.box()?.setValue(found)
                         result.onSuccess { list ->
                             // The maps of the main world and of the others are not this one's, on the same BlueMap.
-                            val taken = main?.let { listOf(it) + it.worlds }.orEmpty().filter { it !== this@ServerRows && it.cleanUrl.url == found }
+                            val server = main ?: this@ServerRows
+                            val taken = (listOf(server) + server.worlds).filter { it !== this@ServerRows && !it.removed && it.cleanUrl.url == found }
                                 .flatMapTo(HashSet()) { row -> row.maps.values.map { it.first.value.trim() } }
                             val free = list.filter { (id, _) -> id !in taken }
                             for ((dimension, entry) in maps) {

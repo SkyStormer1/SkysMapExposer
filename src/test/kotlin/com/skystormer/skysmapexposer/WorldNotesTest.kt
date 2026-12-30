@@ -197,4 +197,15 @@ class WorldNotesTest {
         assertTrue(records(other).startFromMain(world))
         assertEquals(50, records(other).visits.lastSeen(world, 1, 2))
     }
+
+    @Test
+    fun `opening the notes again waits for what is still being written of them`(@TempDir folder: Path) {
+        val records = ServerRecords(folder)
+        val saved = records.expectLate()
+        records.close()
+        assertFalse(ServerRecords.allSaved(folder, 0L))
+        assertTrue(ServerRecords.allSaved(folder.resolve("another"), 0L), "another server's do not wait for it")
+        saved()
+        assertTrue(ServerRecords.allSaved(folder, 0L))
+    }
 }

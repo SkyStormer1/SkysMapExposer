@@ -119,6 +119,7 @@ private const val EXPECTED = """
 /mapexposer prepare cancel
 /mapexposer redo|undo
 /mapexposer redo|undo confirm
+/mapexposer redo|undo confirm <what: greedy_phrase>
 /mapexposer refresh
 /mapexposer refresh all|cancel
 /mapexposer restore
