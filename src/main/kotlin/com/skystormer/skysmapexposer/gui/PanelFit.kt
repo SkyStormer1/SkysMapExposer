@@ -1,5 +1,6 @@
 package com.skystormer.skysmapexposer.gui
 
+import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.roundToInt
 
@@ -34,11 +35,26 @@ internal object PanelFit {
     /** How high a row is on a panel of [size] whose text is drawn at [textScale], in the text's units. */
     fun row(size: Float, textScale: Float): Int = maxOf(ROW, (ROW * size / textScale).roundToInt())
 
+    /**
+     * The least width a panel of [size] needs for content [natural] of the text's units wide, at the panel's size:
+     * what panels docked together share, whatever size each draws its text at.
+     */
+    fun natural(natural: Int, size: Float, guiScale: Int): Int = ceil(natural * textScale(size, guiScale) / size - A_HAIR).toInt()
+
+    /** How high [rows] rows are on a panel of [size], with [edges] of the text's units around them, in GUI units. */
+    fun height(rows: Int, edges: Int, size: Float, guiScale: Int): Int {
+        val text = textScale(size, guiScale)
+        return ceil((rows * row(size, text) + edges) * text - A_HAIR).toInt()
+    }
+
     /** Where text goes in a row [row] high, from its top. */
     fun textTop(row: Int): Int = (row - TEXT) / 2
 
-    /** How many of the text's units [width] GUI units are. A hair more, as 100 / (2 / 3) is just under 150. */
-    fun units(width: Int, textScale: Float): Int = floor(width / textScale + 0.001f).toInt()
+    /** How many of the text's units [width] GUI units are. 100 / (2 / 3) is 150, not just under it. */
+    fun units(width: Int, textScale: Float): Int = floor(width / textScale + A_HAIR).toInt()
+
+    /** Less than any size differs by, so a size that comes out just over or under a whole number counts as it. */
+    private const val A_HAIR = 0.001f
 
     /** The least a button takes for text [text] wide. The font counts the gap after the last letter too. */
     fun button(text: Int): Int = text - 1 + BESIDE * 2

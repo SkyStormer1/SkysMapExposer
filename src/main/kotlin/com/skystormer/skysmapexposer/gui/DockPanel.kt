@@ -115,6 +115,8 @@ abstract class DockPanel(protected val screen: Screen, private val id: String, t
     /** How many lines of the list show. */
     protected var shownRows = 1
         private set
+    /** [naturalWidth], worked out once each time the panel is laid out. */
+    private var textWidth = 0
     /** How big the panel is, as chosen with its corner: its stack has the same. */
     private var size = 1f
     /** How big its text is drawn, and all of the content with it: the sharp size nearest to [size]. */
@@ -130,6 +132,7 @@ abstract class DockPanel(protected val screen: Screen, private val id: String, t
     /** This panel's record in the share, made from the saved settings when the screen opens. */
     private val record: MutableMap<String, Any> by lazy {
         val r = HashMap<String, Any>()
+        textWidth = naturalWidth()
         r["screen"] = screenKey
         r["id"] = id
         r["seq"] = 0
@@ -225,25 +228,34 @@ abstract class DockPanel(protected val screen: Screen, private val id: String, t
     private val guiScale get() = Minecraft.getInstance().window.guiScale
     private val minScale get() = PanelFit.smallest(MIN_SCALE, guiScale)
 
-    // What the stack's panels tell each other is at their shared size, not at that of this one's text: a
-    // panel from another mod may draw its text at another size, or be of a version that knows only the one.
+    // What the stack's panels tell each other ("natural", "fixed", "h") is at their shared size, for panels of
+    // other mods and versions, whose content is simply as big as the panel. One like this one also says what it
+    // is in its text's units ("textWidth", "headRows"), as its text goes in steps: what it takes at another size
+    // can't be told from what it takes now.
 
     /** The least width the content needs on a panel of [size], at that size. */
-    private fun naturalAt(size: Float): Int = ceil(naturalWidth() * PanelFit.textScale(size, guiScale) / size - 0.001f).toInt()
+    private fun naturalAt(size: Float): Int = PanelFit.natural(textWidth, size, guiScale)
 
-    private fun sharedNatural(stack: List<Map<String, Any>>, size: Float = this.size) = stack.maxOf { if (it === record) naturalAt(size) else it.int("natural") }
+    private fun sharedNatural(stack: List<Map<String, Any>>, size: Float = this.size) = stack.maxOf { panel ->
+        if (panel === record) naturalAt(size)
+        else (panel["textWidth"] as? Int)?.let { PanelFit.natural(it, size, guiScale) } ?: panel.int("natural")
+    }
 
     private fun widthAt(size: Float, natural: Int, extra: Int): Int = ceil((natural + extra) * size).toInt()
 
     /** How high the panel is at [size] with [rows] lines of its list, in GUI units; folded, only its title. */
-    private fun heightAt(size: Float, rows: Int): Int {
-        val text = PanelFit.textScale(size, guiScale)
-        val row = PanelFit.row(size, text)
-        return ceil((if (open) (headRows + rows) * row + 2 + GRIP else row) * text - 0.001f).toInt()
-    }
+    private fun heightAt(size: Float, rows: Int): Int = heightAt(size, rows, headRows, open)
+
+    private fun heightAt(size: Float, rows: Int, headRows: Int, open: Boolean): Int =
+        if (open) PanelFit.height(headRows + rows, 2 + GRIP, size, guiScale) else PanelFit.height(1, 0, size, guiScale)
+
+    /** [heightAt] for any [panel] of the stack, or null for one that does not say what it is made of. */
+    private fun heightOf(panel: Map<String, Any>, size: Float, rows: Int): Int? =
+        if (panel === record) heightAt(size, rows) else (panel["headRows"] as? Int)?.let { heightAt(size, rows, it, panel.bool("open")) }
 
     private fun layout() {
         val r = record
+        textWidth = naturalWidth()
         if (fixedRows) r["rows"] = maxOf(1, itemCount())
         untangle()
         val stack = stack()
@@ -278,7 +290,9 @@ abstract class DockPanel(protected val screen: Screen, private val id: String, t
         r["x"] = x; r["y"] = y; r["w"] = width; r["h"] = height
         r["natural"] = naturalAt(size)
         r["fixed"] = ceil(heightAt(size, 0) / size).toInt()
-        r["row"] = row * scale / size
+        r["textWidth"] = textWidth
+        r["headRows"] = headRows
+        r["shown"] = shownRows
         r["items"] = itemCount()
         afterLayout()
     }
@@ -503,9 +517,9 @@ abstract class DockPanel(protected val screen: Screen, private val id: String, t
                 val grow = minOf((mx - x0) / w0, (my - y0) / h0).toFloat()
                 var size = snapScale(cornerScale * grow)
                 val stack = stack()
-                val others = stack.filter { it !== r }.sumOf { (it.int("h") / it.float("scale")).toDouble() }.toFloat()
+                val now = stack.map { it.int("h") / it.float("scale") }
                 fun fits() = x0 + widthAt(size, sharedNatural(stack, size), r.int("extra")) <= screen.width &&
-                    y0 + others * size + heightAt(size, shownRows) <= screen.height
+                    y0 + stack.indices.sumOf { heightOf(stack[it], size, stack[it].int("shown")) ?: ceil(now[it] * size).toInt() } <= screen.height
                 while (size > minScale && !fits()) size -= step()
                 size = snapScale(size)
                 for (panel in stack) panel["scale"] = size
@@ -564,10 +578,8 @@ abstract class DockPanel(protected val screen: Screen, private val id: String, t
         val rows = wanted.toIntArray()
         val opens = stack.map { if (it === r) open else it.bool("open") }
         fun stackWidth() = widthAt(size, sharedNatural(stack, size), extra)
-        // A panel of an older version does not say how high its rows are either.
         fun stackHeight() = stack.indices.sumOf {
-            if (stack[it] === r) heightAt(size, rows[it])
-            else ceil((stack[it].int("fixed") + if (opens[it]) rows[it] * ((stack[it]["row"] as? Float) ?: OLD_ROW) else 0f) * size).toInt()
+            heightOf(stack[it], size, rows[it]) ?: ceil((stack[it].int("fixed") + if (opens[it]) rows[it] * OLD_ROW else 0) * size).toInt()
         }
         fun tallest() = stack.indices.filter { opens[it] }.maxByOrNull { rows[it] }
         while (stackWidth() > screen.width && extra > 0) extra = maxOf(0, extra - 4)
@@ -639,7 +651,7 @@ abstract class DockPanel(protected val screen: Screen, private val id: String, t
         /** The least a row takes ([PanelFit]); [row] is what it takes now. */
         const val ROW = PanelFit.ROW
         /** What a row takes on a panel that does not say. */
-        private const val OLD_ROW = 11f
+        private const val OLD_ROW = 11
         const val GRIP = 4
         private const val EDGE = 2
         /** The scroll bar's width, just inside the edge that widens the panel. */

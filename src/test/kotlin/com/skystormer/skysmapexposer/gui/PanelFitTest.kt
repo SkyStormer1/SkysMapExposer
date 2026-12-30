@@ -44,9 +44,18 @@ class PanelFitTest {
     fun `a panel as wide as its buttons need holds them`() {
         for (gui in guiScales) for (size in sizes) for (natural in listOf(120, 187, 243)) {
             val text = PanelFit.textScale(size, gui)
-            val width = ceil(ceil(natural * text / size - 0.001f) * size).toInt()
+            val width = ceil(PanelFit.natural(natural, size, gui) * size).toInt()
             assertTrue(PanelFit.units(width, text) >= natural, "$natural at $size, GUI scale $gui")
         }
+    }
+
+    @Test
+    fun `what a panel takes at another size is not a share of what it takes now`() {
+        // Text at GUI scale 2 doubles from 0.74 to 0.75: panels docked together must not guess each other's size.
+        assertEquals(165, PanelFit.natural(243, 0.74f, 2))
+        assertEquals(243, PanelFit.natural(243, 1f, 2))
+        assertEquals(57, PanelFit.height(6, 6, 0.74f, 2))
+        assertEquals(78, PanelFit.height(6, 6, 0.75f, 2))
     }
 
     @Test
