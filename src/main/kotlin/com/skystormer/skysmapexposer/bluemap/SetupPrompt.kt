@@ -4,6 +4,7 @@ import com.skystormer.skysmapexposer.Worlds
 import com.skystormer.skysmapexposer.ChatButton
 import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.MapExposerClient
+import com.skystormer.skysmapexposer.OnlinePlayers
 import com.skystormer.skysmapexposer.Session
 import com.skystormer.skysmapexposer.Ui
 import com.skystormer.skysmapexposer.background
@@ -43,8 +44,6 @@ object SetupPrompt {
 
         /** Where you were then, if it was not known yet which world that is. */
         var offeredAt: WeakReference<ClientLevel>? = null
-        /** Whether [found]'s live player list has you: false says it could not be confirmed as this server's. */
-        var listsYou: Boolean? = null
     }
 
     private var visit: Visit? = null
@@ -92,8 +91,7 @@ object SetupPrompt {
         val links = runCatching { client.connection?.serverLinks()?.entries()?.map { it.link() } }.getOrNull().orEmpty()
         val where = BlueMapDiscovery.Where(host, port, links)
         val connected = remote?.address
-        // Not being on the list says nothing while BlueMap may be hiding you, so it is not asked then.
-        val me = client.player?.takeUnless { BlueMapDiscovery.hiddenFromList(it.isInvisible, it.isSpectator, it.isCrouching) }?.uuid
+        val hereBefore = playersHere()
         thisVisit.worker = background("SkysMapExposer find BlueMap", Thread.NORM_PRIORITY) {
             // Name lookups, so off the client thread: the address the game is on, where the typed
             // name does not lead there (SRV), and for an IP address its owner's name, if it has one.
@@ -102,18 +100,24 @@ object SetupPrompt {
                 ownName = if (BlueMapDiscovery.isIpLiteral(host) && !BlueMapDiscovery.isPrivate(connected)) BlueMapDiscovery.ownName(connected) else null,
             )
             val found = BlueMapDiscovery.find(BlueMapDiscovery.candidates(full), allowPrivate = serverIsPrivate)
-            // The first BlueMap to answer may be a neighbour's on shared hosting: yours lists you, if it lists anyone.
-            val listsYou = if (found != null && me != null) BlueMapDiscovery.listsPlayer(found, me) else null
+            val listed = found?.let { BlueMapDiscovery.listed(it) }.orEmpty()
             client.execute {
                 if (visit !== thisVisit || !canOffer(address)) return@execute
                 thisVisit.worker = null
-                thisVisit.found = found
-                thisVisit.listsYou = listsYou
-                if (found != null) offer(thisVisit, found) else notFound(thisVisit)
+                // The first BlueMap to answer may be a neighbour's on shared hosting. One that lists only
+                // strangers counts as none found: neither its address nor a button to link it is shown.
+                // Who came or left while it was looked for is no stranger.
+                val confirmed = BlueMapDiscovery.isThisServers(listed, hereBefore + playersHere())
+                val yours = found?.takeUnless { confirmed == false }
+                thisVisit.found = yours
+                if (yours != null) offer(thisVisit, yours, confirmed == true) else notFound(thisVisit)
             }
         }
         return Ui.text("skysmapexposer.chat.looking_for_bluemap", address)
     }
+
+    /** Everyone the game shows on the server, you too. */
+    private fun playersHere(): Set<UUID> = OnlinePlayers.others().map { it.id() }.toSet() + setOfNotNull(Minecraft.getInstance().player?.uuid)
 
     /** This visit, if [token] is its chat buttons' and it may still be offered; null for an old button. */
     private fun visitFor(token: String): Visit? = visit?.takeIf { it.token == token && canOffer(it.address) }
@@ -124,16 +128,14 @@ object SetupPrompt {
         return Config.normalise(current) == key && key !in Config.setupDeclined && Config.serverFor(current) == null
     }
 
-    private fun offer(visit: Visit, found: BlueMapDiscovery.Found) {
+    /** Offers [found] to link; not [confirmed] as this server's, only as something to link if you trust its address. */
+    private fun offer(visit: Visit, found: BlueMapDiscovery.Found, confirmed: Boolean) {
         visit.offeredIn = Worlds.here()
         visit.offeredAt = if (Worlds.waiting) WeakReference(Minecraft.getInstance().level) else null
         Ui.notice(
-            Component.translatable(
-                if (visit.listsYou == false) "skysmapexposer.chat.bluemap_found_unconfirmed" else "skysmapexposer.chat.bluemap_found",
-                found.url.toString(),
-            )
+            Component.translatable(if (confirmed) "skysmapexposer.chat.bluemap_found" else "skysmapexposer.chat.bluemap_found_unconfirmed", found.url.toString())
                 .append(ChatButton.row(
-                    ChatButton.of(Ui.text("skysmapexposer.chat.link_bluemap"), "/mapexposer setup link ${visit.token}", Ui.text("skysmapexposer.chat.link_bluemap_tip")),
+                    ChatButton.of(Ui.text(if (confirmed) "skysmapexposer.chat.link_bluemap" else "skysmapexposer.chat.trust_bluemap"), "/mapexposer setup link ${visit.token}", Ui.text("skysmapexposer.chat.link_bluemap_tip")),
                     declineButton(visit),
                 )),
         )

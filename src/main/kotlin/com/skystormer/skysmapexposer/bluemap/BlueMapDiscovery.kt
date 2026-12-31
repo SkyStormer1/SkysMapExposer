@@ -1,14 +1,16 @@
 package com.skystormer.skysmapexposer.bluemap
 
-import com.skystormer.skysmapexposer.Config
 import com.google.common.net.HostAndPort
 import com.google.common.net.InternetDomainName
+import com.google.gson.JsonObject
+import com.skystormer.skysmapexposer.Config
 import com.skystormer.skysmapexposer.gui.ServerFields
 import java.net.IDN
 import java.net.Inet4Address
 import java.net.Inet6Address
 import java.net.InetAddress
 import java.net.URI
+import java.util.UUID
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
@@ -152,39 +154,37 @@ internal object BlueMapDiscovery {
     }
 
     /**
-     * Whether [found] lists player [uuid] online, as its live player lists show them: true if one of
-     * its maps does; false if it shares a list and none does (on shared hosting, the BlueMap next
-     * door may be another customer's); null if it shares none, or did not say within [deadlineMs],
-     * so nothing can be told. Blocking.
+     * Everyone [found]'s live player lists have, for [isThisServers]: as many of its maps' lists as
+     * come within [deadlineMs], none if it shares none. Blocking.
      */
-    fun listsPlayer(found: Found, uuid: java.util.UUID, deadlineMs: Long = LIST_DEADLINE_MS): Boolean? {
+    fun listed(found: Found, deadlineMs: Long = LIST_DEADLINE_MS): Set<UUID> {
         val until = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(deadlineMs)
-        var shared = false
+        val out = HashSet<UUID>()
         // Each reply too, settings.json included, must come by then: a slow one is cut off there.
         BlueMap(found.url.toString(), replyDeadlineMs = 1_500, bodyLimit = 256 * 1024, followRedirects = false, doneByNanos = until).use { blueMap ->
             for (map in found.maps.values.distinct()) {
-                if (Thread.currentThread().isInterrupted || System.nanoTime() - until >= 0) return null
-                val players = runCatching { blueMap.players(map) }.getOrNull() ?: continue
-                shared = true
-                if (listsUuid(players, uuid)) return true
+                if (Thread.currentThread().isInterrupted || System.nanoTime() - until >= 0) break
+                runCatching { blueMap.players(map)?.let(::listed) }.getOrNull()?.let(out::addAll)
             }
         }
-        return if (shared) false else null
+        return out
     }
 
     /**
-     * Whether BlueMap may leave you off its player list for what you are doing now, as the game shows
-     * it: [invisible] (hidden by default), a [spectator] or [sneaking] (as the server sets it). Then
-     * [listsPlayer] is not asked: not being listed would say nothing. Hidden with `/bluemap toggle`
-     * or by a vanish plugin cannot be seen from here; the warning names those instead.
+     * Whether a BlueMap is that of the server you are on, told by whether it has [listed] any of
+     * [here], the players the game shows on that server, you among them. The others count as much as
+     * you do, as BlueMap may be hiding you: invisible, sneaking, `/bluemap toggle`, a vanish plugin.
+     * False if there are only strangers (on shared hosting, the BlueMap next door may be another
+     * customer's); null if nobody is listed, so nothing can be told.
+     *
+     * True is no proof against someone who means harm: a made-up map can list anyone it likes.
      */
-    fun hiddenFromList(invisible: Boolean, spectator: Boolean, sneaking: Boolean): Boolean = invisible || spectator || sneaking
+    fun isThisServers(listed: Set<UUID>, here: Set<UUID>): Boolean? = if (listed.isEmpty()) null else listed.any(here::contains)
 
-    /** Whether BlueMap's `players.json` [players] has [uuid] in it, in this world or, marked foreign, another. */
-    internal fun listsUuid(players: com.google.gson.JsonObject, uuid: java.util.UUID): Boolean =
-        players.getAsJsonArray("players")?.any { entry ->
-            runCatching { java.util.UUID.fromString(entry.asJsonObject.get("uuid").asString) == uuid }.getOrDefault(false)
-        } == true
+    /** Who is in BlueMap's `players.json` [players], in this world or, marked foreign, another. */
+    private fun listed(players: JsonObject): List<UUID> = players.getAsJsonArray("players")?.mapNotNull { entry ->
+        runCatching { UUID.fromString(entry.asJsonObject.get("uuid").asString) }.getOrNull()
+    }.orEmpty()
 
     /** Whether [host] is (or resolves to) this computer or a private network. True if it cannot be looked up. Blocking. */
     fun isPrivate(host: String?): Boolean {
@@ -254,7 +254,7 @@ internal object BlueMapDiscovery {
     private const val MAX_LINKS = 8
     private const val PARALLEL = 8
     private const val DEADLINE_MS = 15_000L
-    /** How long a found BlueMap's player lists are waited for, all of them together ([listsPlayer]). */
+    /** How long a found BlueMap's player lists are waited for, all of them together ([listed]). */
     private const val LIST_DEADLINE_MS = 4_000L
     private val MAP_NAMES = listOf("map", "bluemap")
     /**
