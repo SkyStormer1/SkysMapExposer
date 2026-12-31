@@ -132,37 +132,42 @@ class BlueMapDiscoveryTest {
     }
 
     @Test
-    fun `a found BlueMap is checked against its own player list before it is offered as yours`() = serve { server, base ->
+    fun `a found BlueMap is checked against who is on the server before it is offered as yours`() = serve { server, base ->
         val me = UUID.fromString("93ec2d75-eeb7-4a55-bbcc-15d7e3dd801e")
-        val someoneElse = UUID.fromString("0f0c2d75-eeb7-4a55-bbcc-15d7e3dd8000")
-        // Yours: lists you, here only on the second map (marked foreign on others does not matter).
-        server.serve("/mine/maps/world/live/players.json", """{"players":[{"uuid":"$someoneElse","name":"A"}]}""")
-        server.serve("/mine/maps/world_nether/live/players.json", """{"players":[{"uuid":"$me","name":"Me","foreign":true}]}""")
-        // A neighbour's on shared hosting: lists players, not you.
-        server.serve("/next/maps/world/live/players.json", """{"players":[{"uuid":"$someoneElse","name":"A"},{"uuid":"not a uuid"}]}""")
-        // One with no live data at all: nothing can be told.
-        val mine = BlueMapDiscovery.Found(base.resolve("mine/"), mapOf(Config.OVERWORLD to "world", Config.NETHER to "world_nether"))
-        val next = BlueMapDiscovery.Found(base.resolve("next/"), mapOf(Config.OVERWORLD to "world"))
-        val silent = BlueMapDiscovery.Found(base.resolve("silent/"), mapOf(Config.OVERWORLD to "world"))
-        assertEquals(true, BlueMapDiscovery.listsPlayer(mine, me))
-        assertEquals(false, BlueMapDiscovery.listsPlayer(next, me))
-        assertNull(BlueMapDiscovery.listsPlayer(silent, me))
+        val friend = UUID.fromString("0f0c2d75-eeb7-4a55-bbcc-15d7e3dd8000")
+        val stranger = UUID.fromString("1a1c2d75-eeb7-4a55-bbcc-15d7e3dd8111")
+        val here = setOf(me, friend)
+        fun map(name: String, vararg lists: String): BlueMapDiscovery.Found {
+            val ids = listOf("world", "world_nether")
+            lists.forEachIndexed { i, players -> server.serve("/$name/maps/${ids[i]}/live/players.json", """{"players":[$players]}""") }
+            return BlueMapDiscovery.Found(base.resolve("$name/"), mapOf(Config.OVERWORLD to ids[0], Config.NETHER to ids[1]))
+        }
+        fun entry(uuid: UUID) = """{"uuid":"$uuid","name":"A"}"""
+
+        // You are listed, here only on the second map.
+        assertEquals(true, BlueMapDiscovery.listsAnyOf(map("listed", entry(stranger), entry(me)), here))
+        // You are hidden, but someone on the server with you is listed.
+        assertEquals(true, BlueMapDiscovery.listsAnyOf(map("hidden", entry(friend)), here))
+        // You are hidden and nobody else is listed: nothing can be told, so it is not turned down.
+        assertNull(BlueMapDiscovery.listsAnyOf(map("alone", "", ""), here))
+        assertNull(BlueMapDiscovery.listsAnyOf(map("broken", """{"uuid":"not a uuid"}"""), here))
+        // No live lists at all: the same.
+        assertNull(BlueMapDiscovery.listsAnyOf(map("silent"), here))
+        // A neighbour's on shared hosting: only strangers.
+        assertEquals(false, BlueMapDiscovery.listsAnyOf(map("next", entry(stranger)), here))
         // Out of time before the lists say anything: nothing can be told.
-        assertNull(BlueMapDiscovery.listsPlayer(mine, me, deadlineMs = 0))
+        assertNull(BlueMapDiscovery.listsAnyOf(map("late", entry(me)), here, deadlineMs = 0))
     }
 
     @Test
-    fun `the player list is not asked while BlueMap may be hiding you, and the warning sends you to the browser`() {
-        // Invisible, spectating or sneaking: BlueMap may leave you off, so not being listed says nothing.
-        assertTrue(BlueMapDiscovery.hiddenFromList(invisible = true, spectator = false, sneaking = false))
-        assertTrue(BlueMapDiscovery.hiddenFromList(invisible = false, spectator = true, sneaking = false))
-        assertTrue(BlueMapDiscovery.hiddenFromList(invisible = false, spectator = false, sneaking = true))
-        assertEquals(false, BlueMapDiscovery.hiddenFromList(invisible = false, spectator = false, sneaking = false))
-        // Hidden with /bluemap toggle or vanished cannot be seen from the game, so the warning only says it may be
-        // another server's and to check it in the browser first.
+    fun `no line about a found BlueMap sends you to a browser, and one not confirmed says to trust its address first`() {
         val text = javaClass.getResourceAsStream("/assets/skysmapexposer/lang/en_us.json")!!.use { String(it.readBytes(), Charsets.UTF_8) }
-        val line = com.google.gson.JsonParser.parseString(text).asJsonObject.get("skysmapexposer.chat.bluemap_found_unconfirmed").asString
-        assertTrue("browser" in line, line)
+        val lines = com.google.gson.JsonParser.parseString(text).asJsonObject
+        for (key in listOf("no_bluemap_found", "bluemap_found", "bluemap_found_unconfirmed")) {
+            val line = lines.get("skysmapexposer.chat.$key").asString
+            assertTrue("browser" !in line, line)
+        }
+        assertTrue("trust this address" in lines.get("skysmapexposer.chat.bluemap_found_unconfirmed").asString)
     }
 
     @Test
@@ -170,13 +175,13 @@ class BlueMapDiscoveryTest {
         // Answers after 1.2 s: within each reply's own 1.5 s, but past the 0.3 s given in all.
         server.createContext("/slow/maps/world/live/players.json") { exchange ->
             Thread.sleep(1_200)
-            val bytes = """{"players":[]}""".toByteArray()
+            val bytes = """{"players":[{"uuid":"0f0c2d75-eeb7-4a55-bbcc-15d7e3dd8000"}]}""".toByteArray()
             exchange.sendResponseHeaders(200, bytes.size.toLong())
             exchange.responseBody.use { it.write(bytes) }
         }
         val slow = BlueMapDiscovery.Found(base.resolve("slow/"), mapOf(Config.OVERWORLD to "world"))
         val started = System.nanoTime()
-        assertNull(BlueMapDiscovery.listsPlayer(slow, UUID.randomUUID(), deadlineMs = 300))
+        assertNull(BlueMapDiscovery.listsAnyOf(slow, setOf(UUID.randomUUID()), deadlineMs = 300))
         assertTrue(System.nanoTime() - started < 1_000_000_000L, "given up on at the deadline, not when the reply came")
     }
 
