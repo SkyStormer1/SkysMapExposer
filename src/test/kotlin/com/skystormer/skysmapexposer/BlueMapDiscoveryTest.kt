@@ -142,21 +142,22 @@ class BlueMapDiscoveryTest {
             lists.forEachIndexed { i, players -> server.serve("/$name/maps/${ids[i]}/live/players.json", """{"players":[$players]}""") }
             return BlueMapDiscovery.Found(base.resolve("$name/"), mapOf(Config.OVERWORLD to ids[0], Config.NETHER to ids[1]))
         }
+        fun yours(found: BlueMapDiscovery.Found) = BlueMapDiscovery.isThisServers(BlueMapDiscovery.listed(found), here)
         fun entry(uuid: UUID) = """{"uuid":"$uuid","name":"A"}"""
 
         // You are listed, here only on the second map.
-        assertEquals(true, BlueMapDiscovery.listsAnyOf(map("listed", entry(stranger), entry(me)), here))
+        assertEquals(true, yours(map("listed", entry(stranger), entry(me))))
         // You are hidden, but someone on the server with you is listed.
-        assertEquals(true, BlueMapDiscovery.listsAnyOf(map("hidden", entry(friend)), here))
+        assertEquals(true, yours(map("hidden", entry(friend))))
         // You are hidden and nobody else is listed: nothing can be told, so it is not turned down.
-        assertNull(BlueMapDiscovery.listsAnyOf(map("alone", "", ""), here))
-        assertNull(BlueMapDiscovery.listsAnyOf(map("broken", """{"uuid":"not a uuid"}"""), here))
+        assertNull(yours(map("alone", "", "")))
+        assertNull(yours(map("broken", """{"uuid":"not a uuid"}""")))
         // No live lists at all: the same.
-        assertNull(BlueMapDiscovery.listsAnyOf(map("silent"), here))
+        assertNull(yours(map("silent")))
         // A neighbour's on shared hosting: only strangers.
-        assertEquals(false, BlueMapDiscovery.listsAnyOf(map("next", entry(stranger)), here))
+        assertEquals(false, yours(map("next", entry(stranger))))
         // Out of time before the lists say anything: nothing can be told.
-        assertNull(BlueMapDiscovery.listsAnyOf(map("late", entry(me)), here, deadlineMs = 0))
+        assertEquals(emptySet<UUID>(), BlueMapDiscovery.listed(map("late", entry(me)), deadlineMs = 0))
     }
 
     @Test
@@ -172,17 +173,30 @@ class BlueMapDiscoveryTest {
 
     @Test
     fun `a player list still on its way when Find it's time is up is given up on then`() = serve { server, base ->
-        // Answers after 1.2 s: within each reply's own 1.5 s, but past the 0.3 s given in all.
+        serveLate(server)
+        val slow = BlueMapDiscovery.Found(base.resolve("slow/"), mapOf(Config.OVERWORLD to "world"))
+        val started = System.nanoTime()
+        assertEquals(emptySet<UUID>(), BlueMapDiscovery.listed(slow, deadlineMs = 300))
+        assertTrue(System.nanoTime() - started < 1_000_000_000L, "given up on at the deadline, not when the reply came")
+    }
+
+    @Test
+    fun `what one map's player list said counts though the next one's is late`() = serve { server, base ->
+        serveLate(server)
+        val stranger = UUID.fromString("1a1c2d75-eeb7-4a55-bbcc-15d7e3dd8111")
+        server.serve("/slow/maps/quick/live/players.json", """{"players":[{"uuid":"$stranger"}]}""")
+        val half = BlueMapDiscovery.Found(base.resolve("slow/"), linkedMapOf(Config.OVERWORLD to "quick", Config.NETHER to "world"))
+        assertEquals(setOf(stranger), BlueMapDiscovery.listed(half, deadlineMs = 800))
+    }
+
+    /** A player list that answers after 1.2 s: within each reply's own 1.5 s, but past the time given in all. */
+    private fun serveLate(server: HttpServer) {
         server.createContext("/slow/maps/world/live/players.json") { exchange ->
             Thread.sleep(1_200)
             val bytes = """{"players":[{"uuid":"0f0c2d75-eeb7-4a55-bbcc-15d7e3dd8000"}]}""".toByteArray()
             exchange.sendResponseHeaders(200, bytes.size.toLong())
             exchange.responseBody.use { it.write(bytes) }
         }
-        val slow = BlueMapDiscovery.Found(base.resolve("slow/"), mapOf(Config.OVERWORLD to "world"))
-        val started = System.nanoTime()
-        assertNull(BlueMapDiscovery.listsAnyOf(slow, setOf(UUID.randomUUID()), deadlineMs = 300))
-        assertTrue(System.nanoTime() - started < 1_000_000_000L, "given up on at the deadline, not when the reply came")
     }
 
     @Test

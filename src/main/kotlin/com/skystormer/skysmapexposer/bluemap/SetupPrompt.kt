@@ -91,7 +91,7 @@ object SetupPrompt {
         val links = runCatching { client.connection?.serverLinks()?.entries()?.map { it.link() } }.getOrNull().orEmpty()
         val where = BlueMapDiscovery.Where(host, port, links)
         val connected = remote?.address
-        val here = OnlinePlayers.others().map { it.id() }.toSet() + setOfNotNull(client.player?.uuid)
+        val hereBefore = playersHere()
         thisVisit.worker = background("SkysMapExposer find BlueMap", Thread.NORM_PRIORITY) {
             // Name lookups, so off the client thread: the address the game is on, where the typed
             // name does not lead there (SRV), and for an IP address its owner's name, if it has one.
@@ -100,19 +100,24 @@ object SetupPrompt {
                 ownName = if (BlueMapDiscovery.isIpLiteral(host) && !BlueMapDiscovery.isPrivate(connected)) BlueMapDiscovery.ownName(connected) else null,
             )
             val found = BlueMapDiscovery.find(BlueMapDiscovery.candidates(full), allowPrivate = serverIsPrivate)
-            // The first BlueMap to answer may be a neighbour's on shared hosting. One that lists only
-            // strangers counts as none found: neither its address nor a button to link it is shown.
-            val confirmed = found?.let { BlueMapDiscovery.listsAnyOf(it, here) }
-            val yours = found?.takeUnless { confirmed == false }
+            val listed = found?.let { BlueMapDiscovery.listed(it) }.orEmpty()
             client.execute {
                 if (visit !== thisVisit || !canOffer(address)) return@execute
                 thisVisit.worker = null
+                // The first BlueMap to answer may be a neighbour's on shared hosting. One that lists only
+                // strangers counts as none found: neither its address nor a button to link it is shown.
+                // Who came or left while it was looked for is no stranger.
+                val confirmed = BlueMapDiscovery.isThisServers(listed, hereBefore + playersHere())
+                val yours = found?.takeUnless { confirmed == false }
                 thisVisit.found = yours
                 if (yours != null) offer(thisVisit, yours, confirmed == true) else notFound(thisVisit)
             }
         }
         return Ui.text("skysmapexposer.chat.looking_for_bluemap", address)
     }
+
+    /** Everyone the game shows on the server, you too. */
+    private fun playersHere(): Set<UUID> = OnlinePlayers.others().map { it.id() }.toSet() + setOfNotNull(Minecraft.getInstance().player?.uuid)
 
     /** This visit, if [token] is its chat buttons' and it may still be offered; null for an old button. */
     private fun visitFor(token: String): Visit? = visit?.takeIf { it.token == token && canOffer(it.address) }
